@@ -29,6 +29,13 @@ export class WriteStream extends Writable {
     pending: boolean = false;
 
     constructor(path: PathLike | Buffer, options?: WriteStreamOptions) {
+        if (options && typeof options === 'object' && options.encoding !== undefined && options.encoding !== null) {
+            if (typeof options.encoding !== 'string' || !Buffer.isEncoding(options.encoding)) {
+                const err = new TypeError(`The argument '${options.encoding}' is invalid encoding. Received 'encoding'`) as NodeJS.ErrnoException;
+                err.code = 'ERR_INVALID_ARG_VALUE';
+                throw err;
+            }
+        }
 
         // @ts-ignore
         super(options);
@@ -147,7 +154,14 @@ export class WriteStream extends Writable {
         }
 
         this._fileClosed = true;
+        if (!this.destroyed) {
+            this.destroyed = true;
+        }
         this.emit('close');
         if (cb) cb();
+    }
+
+    destroySoon() {
+        this.end();
     }
 }

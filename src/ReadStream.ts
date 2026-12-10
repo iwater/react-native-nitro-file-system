@@ -33,8 +33,16 @@ export class ReadStream extends Readable {
     autoClose: boolean;
     _fileClosed: boolean = false;
     pending: boolean = false;
+    private _waitingReady: boolean = false;
 
     constructor(path: PathLike | Buffer, options?: ReadStreamOptions) {
+        if (options && typeof options === 'object' && options.encoding !== undefined && options.encoding !== null) {
+            if (typeof options.encoding !== 'string' || !Buffer.isEncoding(options.encoding)) {
+                const err = new TypeError(`The argument '${options.encoding}' is invalid encoding. Received 'encoding'`) as NodeJS.ErrnoException;
+                err.code = 'ERR_INVALID_ARG_VALUE';
+                throw err;
+            }
+        }
 
         // @ts-ignore
         super(options);
@@ -94,7 +102,13 @@ export class ReadStream extends Readable {
 
     _read(n: number) {
         if (this.pending) {
-            this.once('ready', () => this._read(n));
+            if (!this._waitingReady) {
+                this._waitingReady = true;
+                this.once('ready', () => {
+                    this._waitingReady = false;
+                    this._read(n);
+                });
+            }
             return;
         }
 

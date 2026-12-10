@@ -1,7 +1,9 @@
 import { NitroFileSystem, nodeFsError } from './native'
-import type { Stats as NitroStats, StatFs, FilePickerOptions, DirectoryPickerOptions, PickedFile, PickedDirectory } from './specs/HybridFileSystem.nitro'
+import type { Stats as NitroStats, FilePickerOptions, DirectoryPickerOptions, PickedFile, PickedDirectory } from './specs/HybridFileSystem.nitro'
+import { EventEmitter } from 'events'
 import { Buffer } from 'react-native-nitro-buffer'
 import {
+    StatFs,
     Stats,
     BigIntStats,
     Dirent,
@@ -109,6 +111,37 @@ export const bundleUri: string = NitroFileSystem.bundleUri;
 const _bundleAssetHelpers = createBundleAssetHelpers(bundleUri);
 export const toPlatformAssetUri = _bundleAssetHelpers.toPlatformAssetUri;
 export const getBundleAssetUri = _bundleAssetHelpers.getBundleAssetUri;
+
+function makeNodeError(code: string, message: string, Base: ErrorConstructor = Error): Error {
+    const err = new Base(message) as NodeJS.ErrnoException;
+    err.code = code;
+    return err;
+}
+
+function makeEbadfError(syscall: string): Error {
+    const err = new Error(`EBADF: bad file descriptor, ${syscall}`) as NodeJS.ErrnoException;
+    err.errno = -9;
+    err.code = 'EBADF';
+    err.syscall = syscall;
+    return err;
+}
+
+function validateFd(fd: unknown): number {
+    if (typeof fd !== 'number') {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "fd" argument must be of type number. Received type ${typeof fd}`, TypeError);
+    }
+    if (!Number.isInteger(fd) || fd < 0 || fd > 2147483647) {
+        throw makeNodeError('ERR_OUT_OF_RANGE', `The value of "fd" is out of range. It must be >= 0 && <= 2147483647. Received ${fd}`, RangeError);
+    }
+    return fd;
+}
+
+function ensureFdError(e: any, syscall: string): Error {
+    if (e && typeof e === 'object' && typeof e.code === 'string' && e.code.length > 0) {
+        return e;
+    }
+    return makeEbadfError(syscall);
+}
 
 function getDefaultDiskSpace(): StatFs {
     const candidates = [
@@ -245,13 +278,19 @@ export function open(path: PathLike, flags: string | number, mode?: number | Cal
 
 
 export function closeSync(fd: number): void {
-    NitroFileSystem.close(fd);
+    validateFd(fd);
+    try {
+        NitroFileSystem.close(fd);
+    } catch (e) {
+        throw ensureFdError(e, 'close');
+    }
 }
 
 export function close(fd: number, callback?: Callback): void {
+    validateFd(fd);
     setImmediate(() => {
         try {
-            NitroFileSystem.close(fd);
+            closeSync(fd);
             callback?.(null);
         } catch (e: any) {
             callback?.(e);
@@ -286,7 +325,16 @@ export function readSync(fd: number, bufferOrOptions?: Buffer | Uint8Array | Rea
         pos = bufferOrOptions.position === null || bufferOrOptions.position === undefined ? -1 : bufferOrOptions.position;
     }
 
-    const bytesRead = NitroFileSystem.read(fd, buf.buffer as ArrayBuffer, (buf as any).byteOffset + off, len, pos);
+    validateFd(fd);
+    let bytesRead: number;
+    try {
+        bytesRead = NitroFileSystem.read(fd, buf.buffer as ArrayBuffer, (buf as any).byteOffset + off, len, pos);
+    } catch (e) {
+        throw ensureFdError(e, 'read');
+    }
+    if (bytesRead < 0) {
+        throw makeEbadfError('read');
+    }
     return bytesRead;
 }
 
@@ -359,12 +407,12 @@ export function read(
         try {
             const bytesRead = readSync(fd, buf, off, len, pos);
             if (bytesRead < 0) {
-                cb(new Error("Read failed"));
+                cb(makeEbadfError('read'), 0, buf as Buffer);
             } else {
                 cb(null, bytesRead, buf as Buffer);
             }
         } catch (e: any) {
-            cb(e);
+            cb(e, 0, buf as Buffer);
         }
     });
 }
@@ -374,18 +422,28 @@ export function writeSync(fd: number, buffer: Buffer | Uint8Array, offset?: numb
 // Write with string
 export function writeSync(fd: number, string: string, position?: number | null, encoding?: BufferEncoding): number;
 export function writeSync(fd: number, bufferOrString: Buffer | Uint8Array | string, offsetOrPosition?: number | null, lengthOrEncoding?: number | BufferEncoding, position?: number | null): number {
-    if (typeof bufferOrString === 'string') {
-        const encoding = (typeof lengthOrEncoding === 'string' ? lengthOrEncoding : 'utf8') as BufferEncoding;
-        const buf = Buffer.from(bufferOrString, encoding);
-        const pos = offsetOrPosition === null || offsetOrPosition === undefined ? -1 : offsetOrPosition;
-        return NitroFileSystem.write(fd, buf.buffer, buf.byteOffset, buf.length, pos);
+    validateFd(fd);
+    let bytesWritten: number;
+    try {
+        if (typeof bufferOrString === 'string') {
+            const encoding = (typeof lengthOrEncoding === 'string' ? lengthOrEncoding : 'utf8') as BufferEncoding;
+            const buf = Buffer.from(bufferOrString, encoding);
+            const pos = offsetOrPosition === null || offsetOrPosition === undefined ? -1 : offsetOrPosition;
+            bytesWritten = NitroFileSystem.write(fd, buf.buffer, buf.byteOffset, buf.length, pos);
+        } else {
+            const buf = bufferOrString instanceof Buffer ? bufferOrString : Buffer.from(bufferOrString);
+            const off = (offsetOrPosition as number) || 0;
+            const len = (typeof lengthOrEncoding === 'number' ? lengthOrEncoding : undefined) || (buf.length - off);
+            const pos = position === null || position === undefined ? -1 : position;
+            bytesWritten = NitroFileSystem.write(fd, buf.buffer, buf.byteOffset + off, len, pos);
+        }
+    } catch (e) {
+        throw ensureFdError(e, 'write');
     }
-
-    const buf = bufferOrString instanceof Buffer ? bufferOrString : Buffer.from(bufferOrString);
-    const off = (offsetOrPosition as number) || 0;
-    const len = (typeof lengthOrEncoding === 'number' ? lengthOrEncoding : undefined) || (buf.length - off);
-    const pos = position === null || position === undefined ? -1 : position;
-    return NitroFileSystem.write(fd, buf.buffer, buf.byteOffset + off, len, pos);
+    if (bytesWritten < 0) {
+        throw makeEbadfError('write');
+    }
+    return bytesWritten;
 }
 
 // Overload signatures for write()
@@ -569,6 +627,7 @@ export function lstat(path: PathLike, optionsOrCallback: StatOptions | StatsCall
 
 
 export function fstatSync(fd: number, options?: StatOptions): Stats | BigIntStats {
+    validateFd(fd);
     try {
         const stats = NitroFileSystem.fstat(fd);
         if (options?.bigint) {
@@ -576,7 +635,7 @@ export function fstatSync(fd: number, options?: StatOptions): Stats | BigIntStat
         }
         return new Stats(stats);
     } catch (e) {
-        throw new Error(`EBADF: bad file descriptor, fstat '${fd}'`);
+        throw ensureFdError(e, 'fstat');
     }
 }
 
@@ -655,20 +714,42 @@ export function hashFileSync(path: PathLike, algorithm: HashAlgorithm = 'md5'): 
     return NitroFileSystem.hashFileSync(normalizePath(path), algorithm);
 }
 
+function findFirstMissingDir(targetPath: string): string | undefined {
+    const clean = targetPath.length > 1 ? targetPath.replace(/\/+$/, '') : targetPath;
+    if (!clean) return undefined;
+    const parts: string[] = [];
+    let cur = clean;
+    while (cur && cur !== '/' && cur !== '.') {
+        parts.push(cur);
+        const idx = cur.lastIndexOf('/');
+        if (idx <= 0) break;
+        cur = cur.slice(0, idx);
+    }
+    let firstMissing: string | undefined;
+    for (let i = parts.length - 1; i >= 0; i--) {
+        if (!existsSync(parts[i])) {
+            firstMissing = parts[i];
+            break;
+        }
+    }
+    return firstMissing;
+}
+
 export function mkdirSync(path: PathLike, options?: { recursive?: boolean; mode?: number } | number): string | undefined {
     let mode = 0o777;
     let recursive = false;
 
     if (typeof options === 'number') {
         mode = options;
-    } else if (typeof options === 'object') {
-        mode = options.mode || mode;
+    } else if (typeof options === 'object' && options !== null) {
+        mode = options.mode ?? mode;
         recursive = options.recursive || false;
     }
 
     const normalizedPath = normalizePath(path);
+    const firstCreated = recursive ? findFirstMissingDir(normalizedPath) : undefined;
     NitroFileSystem.mkdir(normalizedPath, mode, recursive);
-    return undefined; // Node returns string if created first dir in recursive, here simplified
+    return firstCreated;
 }
 
 export function mkdir(path: PathLike, options?: { recursive?: boolean; mode?: number } | number | Callback, callback?: Callback): void {
@@ -786,6 +867,15 @@ export async function pickDirectory(options: DirectoryPickerOptions = {}): Promi
 export function copyFileSync(src: PathLike, dest: PathLike, flags: number = 0): void {
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
+    if ((flags & 1) !== 0 && existsSync(normalizedDest)) {
+        const err = new Error(`EEXIST: file already exists, copyfile '${normalizedSrc}' -> '${normalizedDest}'`) as NodeJS.ErrnoException & { dest?: string };
+        err.errno = -17;
+        err.code = 'EEXIST';
+        err.syscall = 'copyfile';
+        err.path = normalizedSrc;
+        err.dest = normalizedDest;
+        throw err;
+    }
     NitroFileSystem.copyFile(normalizedSrc, normalizedDest, flags);
 }
 
@@ -837,9 +927,44 @@ export function cp(src: PathLike, dest: PathLike, options?: CpOptions | Callback
 
 // --- Phase 1: Basic Operations ---
 
+function validateAccessMode(mode: unknown): number {
+    if (mode === undefined || mode === null) return constants.F_OK;
+    if (typeof mode !== 'number' || !Number.isInteger(mode)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', 'mode must be int32 or null/undefined', TypeError);
+    }
+    if (mode < 0 || mode > 7) {
+        throw makeNodeError('ERR_OUT_OF_RANGE', `The value of "mode" is out of range. It must be an integer >= 0 && <= 7. Received ${mode}`, RangeError);
+    }
+    return mode;
+}
+
+function parseFileMode(mode: unknown): number {
+    if (typeof mode === 'number') {
+        if (!Number.isInteger(mode) || mode < 0 || mode > 0xffffffff) {
+            throw makeNodeError('ERR_INVALID_ARG_VALUE', `The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received ${mode}`, RangeError);
+        }
+        return mode;
+    }
+    if (typeof mode === 'string') {
+        if (!/^[0-7]+$/.test(mode)) {
+            throw makeNodeError('ERR_INVALID_ARG_VALUE', `The argument 'mode' must be a 32-bit unsigned integer or an octal string. Received '${mode}'`, TypeError);
+        }
+        return parseInt(mode, 8);
+    }
+    throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "mode" argument must be of type number or string. Received type ${typeof mode}`, TypeError);
+}
+
+function validatePathLike(path: unknown, name = 'path'): void {
+    if (typeof path === 'string' || Buffer.isBuffer(path) || (typeof path === 'object' && path instanceof URL)) {
+        return;
+    }
+    throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "${name}" argument must be of type string or an instance of Buffer or URL. Received type ${typeof path}`, TypeError);
+}
+
 export function accessSync(path: PathLike, mode: number = constants.F_OK): void {
+    const validMode = validateAccessMode(mode);
     const normalizedPath = normalizePath(path);
-    NitroFileSystem.access(normalizedPath, mode);
+    NitroFileSystem.access(normalizedPath, validMode);
 }
 
 export function access(path: PathLike, mode: number | Callback, callback?: Callback): void {
@@ -847,7 +972,7 @@ export function access(path: PathLike, mode: number | Callback, callback?: Callb
         callback = mode;
         mode = constants.F_OK;
     }
-    const m = mode as number || constants.F_OK;
+    const m = validateAccessMode(mode);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
         try {
@@ -883,7 +1008,12 @@ export function truncate(path: PathLike, len: number | Callback, callback?: Call
 }
 
 export function ftruncateSync(fd: number, len: number = 0): void {
-    NitroFileSystem.ftruncate(fd, len);
+    validateFd(fd);
+    try {
+        NitroFileSystem.ftruncate(fd, len);
+    } catch (e) {
+        throw ensureFdError(e, 'ftruncate');
+    }
 }
 
 export function ftruncate(fd: number, len: number | Callback, callback?: Callback): void {
@@ -891,6 +1021,7 @@ export function ftruncate(fd: number, len: number | Callback, callback?: Callbac
         callback = len;
         len = 0;
     }
+    validateFd(fd);
     const l = len as number || 0;
     setImmediate(() => {
         try {
@@ -903,10 +1034,16 @@ export function ftruncate(fd: number, len: number | Callback, callback?: Callbac
 }
 
 export function fsyncSync(fd: number): void {
-    NitroFileSystem.fsync(fd);
+    validateFd(fd);
+    try {
+        NitroFileSystem.fsync(fd);
+    } catch (e) {
+        throw ensureFdError(e, 'fsync');
+    }
 }
 
 export function fsync(fd: number, callback: Callback): void {
+    validateFd(fd);
     setImmediate(() => {
         try {
             fsyncSync(fd);
@@ -920,15 +1057,17 @@ export function fsync(fd: number, callback: Callback): void {
 // --- Phase 2: Permissions & Timestamps ---
 
 export function chmodSync(path: PathLike, mode: number): void {
+    const parsedMode = parseFileMode(mode);
     const normalizedPath = normalizePath(path);
-    NitroFileSystem.chmod(normalizedPath, mode);
+    NitroFileSystem.chmod(normalizedPath, parsedMode);
 }
 
 export function chmod(path: PathLike, mode: number, callback?: Callback): void {
+    const parsedMode = parseFileMode(mode);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
         try {
-            chmodSync(normalizedPath, mode);
+            chmodSync(normalizedPath, parsedMode);
             callback?.(null);
         } catch (e: any) {
             callback?.(e);
@@ -955,13 +1094,21 @@ export function lchmod(path: PathLike, mode: number, callback?: Callback): void 
 }
 
 export function fchmodSync(fd: number, mode: number): void {
-    NitroFileSystem.fchmod(fd, mode);
+    validateFd(fd);
+    const parsedMode = parseFileMode(mode);
+    try {
+        NitroFileSystem.fchmod(fd, parsedMode);
+    } catch (e) {
+        throw ensureFdError(e, 'fchmod');
+    }
 }
 
 export function fchmod(fd: number, mode: number, callback?: Callback): void {
+    validateFd(fd);
+    const parsedMode = parseFileMode(mode);
     setImmediate(() => {
         try {
-            fchmodSync(fd, mode);
+            fchmodSync(fd, parsedMode);
             callback?.(null);
         } catch (e: any) {
             callback?.(e);
@@ -970,11 +1117,13 @@ export function fchmod(fd: number, mode: number, callback?: Callback): void {
 }
 
 export function chownSync(path: PathLike, uid: number, gid: number): void {
+    validatePathLike(path);
     const normalizedPath = normalizePath(path);
     NitroFileSystem.chown(normalizedPath, uid, gid);
 }
 
 export function chown(path: PathLike, uid: number, gid: number, callback?: Callback): void {
+    validatePathLike(path);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
         try {
@@ -987,7 +1136,12 @@ export function chown(path: PathLike, uid: number, gid: number, callback?: Callb
 }
 
 export function fchownSync(fd: number, uid: number, gid: number): void {
-    NitroFileSystem.fchown(fd, uid, gid);
+    validateFd(fd);
+    try {
+        NitroFileSystem.fchown(fd, uid, gid);
+    } catch (e) {
+        throw ensureFdError(e, 'fchown');
+    }
 }
 
 export function fchown(fd: number, uid: number, gid: number, callback?: Callback): void {
@@ -1055,7 +1209,12 @@ export function lutimes(path: PathLike, atime: string | number | Date, mtime: st
 }
 
 export function futimesSync(fd: number, atime: string | number | Date, mtime: string | number | Date): void {
-    NitroFileSystem.futimes(fd, toUnixTimestamp(atime), toUnixTimestamp(mtime));
+    validateFd(fd);
+    try {
+        NitroFileSystem.futimes(fd, toUnixTimestamp(atime), toUnixTimestamp(mtime));
+    } catch (e) {
+        throw ensureFdError(e, 'futime');
+    }
 }
 
 export function futimes(fd: number, atime: string | number | Date, mtime: string | number | Date, callback?: Callback): void {
@@ -1141,6 +1300,7 @@ export function realpathSync(path: PathLike, options?: { encoding?: string } | s
     const normalizedPath = normalizePath(path);
     return NitroFileSystem.realpath(normalizedPath);
 }
+(realpathSync as any).native = realpathSync;
 
 export function realpath(path: PathLike, options?: { encoding?: string } | string | Callback<string>, callback?: Callback<string>): void {
     if (typeof options === 'function') {
@@ -1157,6 +1317,7 @@ export function realpath(path: PathLike, options?: { encoding?: string } | strin
         }
     });
 }
+(realpath as any).native = realpath;
 
 // --- Phase 4: Modern Features ---
 
@@ -1206,6 +1367,7 @@ export function rm(path: PathLike, options?: RmOptions | Callback, callback?: Ca
 // --- Vector I/O (readv/writev) ---
 
 export function readvSync(fd: number, buffers: ArrayBufferView[], position?: number | null): number {
+    validateFd(fd);
     const pos = position === null || position === undefined ? -1 : position;
 
     // Convert ArrayBufferViews to ArrayBuffers for native call
@@ -1216,7 +1378,15 @@ export function readvSync(fd: number, buffers: ArrayBufferView[], position?: num
         return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
     });
 
-    const totalRead = NitroFileSystem.readv(fd, arrayBuffers, pos);
+    let totalRead: number;
+    try {
+        totalRead = NitroFileSystem.readv(fd, arrayBuffers, pos);
+    } catch (e) {
+        throw ensureFdError(e, 'read');
+    }
+    if (totalRead < 0) {
+        throw makeEbadfError('read');
+    }
 
     // Copy data back to original buffers (native writes to sliced copies)
     let offset = 0;
@@ -1251,12 +1421,13 @@ export function readv(fd: number, buffers: ArrayBufferView[], positionOrCallback
             const bytesRead = readvSync(fd, buffers, position);
             cb(null, bytesRead, buffers);
         } catch (e: any) {
-            cb(e);
+            cb(e, 0, buffers);
         }
     });
 }
 
 export function writevSync(fd: number, buffers: ArrayBufferView[], position?: number | null): number {
+    validateFd(fd);
     const pos = position === null || position === undefined ? -1 : position;
 
     // Convert ArrayBufferViews to ArrayBuffers for native call
@@ -1267,7 +1438,16 @@ export function writevSync(fd: number, buffers: ArrayBufferView[], position?: nu
         return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
     });
 
-    return NitroFileSystem.writev(fd, arrayBuffers, pos);
+    let written: number;
+    try {
+        written = NitroFileSystem.writev(fd, arrayBuffers, pos);
+    } catch (e) {
+        throw ensureFdError(e, 'write');
+    }
+    if (written < 0) {
+        throw makeEbadfError('write');
+    }
+    return written;
 }
 
 export function writev(fd: number, buffers: ArrayBufferView[], callback: WritevCallback): void;
@@ -1296,11 +1476,29 @@ export function writev(fd: number, buffers: ArrayBufferView[], positionOrCallbac
 
 // fdatasync is an alias to fsync (as documented)
 export function fdatasyncSync(fd: number): void {
-    fsyncSync(fd);
+    validateFd(fd);
+    try {
+        NitroFileSystem.fsync(fd);
+    } catch (e: any) {
+        const err = ensureFdError(e, 'fdatasync') as NodeJS.ErrnoException;
+        if (err.syscall === 'fsync') {
+            err.syscall = 'fdatasync';
+            err.message = err.message.replace(/, fsync$/, ', fdatasync');
+        }
+        throw err;
+    }
 }
 
 export function fdatasync(fd: number, callback: Callback): void {
-    fsync(fd, callback);
+    validateFd(fd);
+    setImmediate(() => {
+        try {
+            fdatasyncSync(fd);
+            callback(null);
+        } catch (e: any) {
+            callback(e);
+        }
+    });
 }
 
 
@@ -1456,11 +1654,12 @@ export function writeFileSync(path: PathLike, data: string | Buffer | Uint8Array
 export * from './Dir';
 export * from './ReadStream';
 export * from './WriteStream';
-export * from './FSWatcher';
+export type { FSWatcher, WatchEventType, WatchListener } from './FSWatcher';
 
 import { ReadStream, ReadStreamOptions } from './ReadStream';
 import { WriteStream, WriteStreamOptions } from './WriteStream';
 import { Dir } from './Dir';
+export { ReadStream as FileReadStream, WriteStream as FileWriteStream };
 
 export function createReadStream(path: PathLike | Buffer, options?: string | ReadStreamOptions): ReadStream {
     if (typeof options === 'string') {
@@ -1857,16 +2056,24 @@ export const promises = {
 
 
 // --- Polling Watcher ---
-interface StatWatcher {
-    listeners: Array<(curr: Stats, prev: Stats) => void>;
-    interval: number;
-    timer: any;
-    prev: Stats | null;
+export class StatWatcher extends EventEmitter {
+    listenersList: Array<(curr: Stats, prev: Stats) => void> = [];
+    interval: number = 5007;
+    timer: any = null;
+    prev: Stats | null = null;
+
+    ref(): this {
+        return this;
+    }
+
+    unref(): this {
+        return this;
+    }
 }
 
 const statWatchers = new Map<string, StatWatcher>();
 
-export function watchFile(filename: PathLike, options: { interval?: number; persistent?: boolean } | ((curr: Stats, prev: Stats) => void), listener?: (curr: Stats, prev: Stats) => void): void {
+export function watchFile(filename: PathLike, options: { interval?: number; persistent?: boolean } | ((curr: Stats, prev: Stats) => void), listener?: (curr: Stats, prev: Stats) => void): StatWatcher {
     const path = normalizePath(filename);
     let interval = 5007;
     let cb: ((curr: Stats, prev: Stats) => void) | undefined;
@@ -1881,67 +2088,59 @@ export function watchFile(filename: PathLike, options: { interval?: number; pers
         cb = listener;
     }
 
-    if (!cb) return;
-
     let watcher = statWatchers.get(path);
+    if (!cb) {
+        return watcher ?? new StatWatcher();
+    }
+
     if (watcher) {
-        watcher.listeners.push(cb);
+        watcher.listenersList.push(cb);
+        watcher.on('change', cb);
+        return watcher;
     } else {
         // Start watching
         let prevStats: Stats;
         try {
             prevStats = statSync(path) as Stats;  // Always use regular Stats for watchFile
         } catch {
-            // If file doesn't exist, statSync might fail. Node behavior: start mostly with empty stats or wait for exist?
-            // Node says: "If the file is missing, the 'change' event will be emitted when it is created."
-            // So we treat initial stats as "empty" or handle error.
-            // For simplicity, we use "empty" stats or try to stat.
-            // Let's assume non-existence = error which we catch.
-            // We'll mimic empty stats for prev.
             prevStats = new Stats({ dev: 0, ino: 0, mode: 0, nlink: 0, uid: 0, gid: 0, rdev: 0, size: 0, blksize: 0, blocks: 0, atimeMs: 0, mtimeMs: 0, ctimeMs: 0, birthtimeMs: 0 } as any);
         }
+
+        const newWatcher = new StatWatcher();
+        newWatcher.listenersList = [cb];
+        newWatcher.interval = interval;
+        newWatcher.prev = prevStats;
+        newWatcher.on('change', cb);
 
         const timer = setInterval(() => {
             stat(path, (err, curr) => {
                 if (err) {
-                    // File might be gone.
-                    // If prev was valid, emit change?
-                    // Node emits change with size 0 etc if deleted.
                     const empty = new Stats({ dev: 0, ino: 0, mode: 0, nlink: 0, uid: 0, gid: 0, rdev: 0, size: 0, blksize: 0, blocks: 0, atimeMs: 0, mtimeMs: 0, ctimeMs: 0, birthtimeMs: 0 } as any);
-                    if (watcher && watcher.prev && watcher.prev.mtimeMs !== 0) {
-                        // It was there, now gone.
-                        watcher.listeners.forEach(l => l(empty, watcher!.prev!));
-                        watcher.prev = empty;
+                    if (newWatcher.prev && newWatcher.prev.mtimeMs !== 0) {
+                        newWatcher.listenersList.forEach(l => l(empty, newWatcher.prev!));
+                        newWatcher.prev = empty;
                     }
                     return;
                 }
 
-                if (watcher && curr) {
-                    const currStats = curr as Stats;  // Always Stats in watchFile context
-                    if (watcher.prev && watcher.prev.mtimeMs !== currStats.mtimeMs) {
-                        // Changed
-                        watcher.listeners.forEach(l => l(currStats, watcher!.prev!));
-                        watcher.prev = currStats;
-                    } else if (watcher.prev === null) {
-                        // First sync?
-                        watcher.prev = currStats;
-                    } else if (watcher.prev.mtimeMs === 0 && currStats.mtimeMs !== 0) {
-                        // Created
-                        watcher.listeners.forEach(l => l(currStats, watcher!.prev!));
-                        watcher.prev = currStats;
+                if (curr) {
+                    const currStats = curr as Stats;
+                    if (newWatcher.prev && newWatcher.prev.mtimeMs !== currStats.mtimeMs) {
+                        newWatcher.listenersList.forEach(l => l(currStats, newWatcher.prev!));
+                        newWatcher.prev = currStats;
+                    } else if (newWatcher.prev === null) {
+                        newWatcher.prev = currStats;
+                    } else if (newWatcher.prev.mtimeMs === 0 && currStats.mtimeMs !== 0) {
+                        newWatcher.listenersList.forEach(l => l(currStats, newWatcher.prev!));
+                        newWatcher.prev = currStats;
                     }
                 }
             });
         }, interval);
 
-        const newWatcher: StatWatcher = {
-            listeners: [cb],
-            interval,
-            timer,
-            prev: prevStats
-        };
-        watcher = newWatcher;
+        newWatcher.timer = timer;
         statWatchers.set(path, newWatcher);
+        return newWatcher;
     }
 }
 
@@ -1951,13 +2150,16 @@ export function unwatchFile(filename: PathLike, listener?: (curr: Stats, prev: S
     if (!watcher) return;
 
     if (listener) {
-        watcher.listeners = watcher.listeners.filter(l => l !== listener);
+        watcher.listenersList = watcher.listenersList.filter(l => l !== listener);
+        watcher.removeListener('change', listener);
     } else {
-        watcher.listeners = [];
+        watcher.listenersList = [];
+        watcher.removeAllListeners('change');
     }
 
-    if (watcher.listeners.length === 0) {
+    if (watcher.listenersList.length === 0) {
         clearInterval(watcher.timer);
+        watcher.emit('stop');
         statWatchers.delete(path);
     }
 }
@@ -1976,6 +2178,11 @@ export function exists(path: PathLike, callback: (exists: boolean) => void): voi
         callback(!err);
     });
 }
+(exists as any)[Symbol.for('nodejs.util.promisify.custom')] = (path: PathLike): Promise<boolean> => {
+    return new Promise((resolve) => {
+        exists(path, resolve);
+    });
+};
 
 export function readdirSync(path: PathLike, options?: { encoding?: BufferEncoding | null; withFileTypes?: boolean } | BufferEncoding | null): string[] | Dirent[] {
     const normalizedPath = normalizePath(path);
@@ -1995,11 +2202,11 @@ export function readdirSync(path: PathLike, options?: { encoding?: BufferEncodin
         try {
             const s = lstatSync(`${normalizedPath}/${file}`); // Using lstat to properly identify symlinks
             // s.mode may be number or bigint depending on Stats/BigIntStats
-            return new Dirent(file, Number(s.mode));
+            return new Dirent(file, Number(s.mode), normalizedPath);
         } catch {
             // Race condition: file deleted? Return unknown or skip? Node includes it? 
             // We return dummy? Or file generic?
-            return new Dirent(file, 0);
+            return new Dirent(file, 0, normalizedPath);
         }
     });
 }
@@ -2130,11 +2337,14 @@ export default {
     // Classes
     Stats,
     BigIntStats,
+    StatFs,
+    StatWatcher,
     Dirent,
     Dir,
     ReadStream,
     WriteStream,
-    FSWatcher,
+    FileReadStream: ReadStream,
+    FileWriteStream: WriteStream,
     // Promisified
     promises,
     getBookmark,

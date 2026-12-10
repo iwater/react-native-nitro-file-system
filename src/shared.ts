@@ -1,5 +1,5 @@
 import type { Buffer } from 'react-native-nitro-buffer';
-import type { Stats as NitroStats, StatFs } from './specs/HybridFileSystem.nitro';
+import type { Stats as NitroStats, StatFs as NitroStatFs } from './specs/HybridFileSystem.nitro';
 
 export type PathLike = string | URL;
 export type HashAlgorithm = 'md5' | 'sha1' | 'sha256' | 'sha512';
@@ -131,6 +131,43 @@ export interface StatOptions {
     bigint?: boolean;
 }
 
+export class StatFs implements NitroStatFs {
+    totalBytes: number;
+    availableBytes: number;
+    freeBytes: number;
+    type: number;
+    bsize: number;
+    blocks: number;
+    bfree: number;
+    bavail: number;
+    files: number;
+    ffree: number;
+
+    constructor(
+        type = 0,
+        bsize = 0,
+        blocks = 0,
+        bfree = 0,
+        bavail = 0,
+        files = 0,
+        ffree = 0,
+        totalBytes = 0,
+        availableBytes = 0,
+        freeBytes = 0
+    ) {
+        this.type = type;
+        this.bsize = bsize;
+        this.blocks = blocks;
+        this.bfree = bfree;
+        this.bavail = bavail;
+        this.files = files;
+        this.ffree = ffree;
+        this.totalBytes = totalBytes;
+        this.availableBytes = availableBytes;
+        this.freeBytes = freeBytes;
+    }
+}
+
 export class Stats {
     dev: number;
     ino: number;
@@ -151,7 +188,28 @@ export class Stats {
     ctime: Date;
     birthtime: Date;
 
-    constructor(stats: NitroStats) {
+    constructor(stats?: NitroStats) {
+        if (!stats) {
+            this.dev = undefined as any;
+            this.ino = undefined as any;
+            this.mode = undefined as any;
+            this.nlink = undefined as any;
+            this.uid = undefined as any;
+            this.gid = undefined as any;
+            this.rdev = undefined as any;
+            this.size = undefined as any;
+            this.blksize = undefined as any;
+            this.blocks = undefined as any;
+            this.atimeMs = undefined as any;
+            this.mtimeMs = undefined as any;
+            this.ctimeMs = undefined as any;
+            this.birthtimeMs = undefined as any;
+            this.atime = new Date(NaN);
+            this.mtime = new Date(NaN);
+            this.ctime = new Date(NaN);
+            this.birthtime = new Date(NaN);
+            return;
+        }
         this.dev = stats.dev;
         this.ino = stats.ino;
         this.mode = stats.mode;
@@ -305,41 +363,58 @@ export class BigIntStats {
     }
 }
 
+const UV_DIRENT_TO_MODE: Record<number, number> = {
+    1: 0o100000, // UV_DIRENT_FILE
+    2: 0o040000, // UV_DIRENT_DIR
+    3: 0o120000, // UV_DIRENT_LINK
+    4: 0o010000, // UV_DIRENT_FIFO
+    5: 0o140000, // UV_DIRENT_SOCKET
+    6: 0o020000, // UV_DIRENT_CHAR
+    7: 0o060000, // UV_DIRENT_BLOCK
+};
+
 export class Dirent {
     name: string;
+    parentPath: string;
     private _mode: number;
 
-    constructor(name: string, mode: number = 0) {
+    constructor(name: string, type: number, path: string) {
         this.name = name;
-        this._mode = mode;
+        const resolvedType = type ?? 0;
+        this._mode = UV_DIRENT_TO_MODE[resolvedType] ?? resolvedType;
+        this.parentPath = path ?? '';
+    }
+
+    private _checkModeProperty(property: number): boolean {
+        return (this._mode & 0o170000) === property;
     }
 
     isDirectory(): boolean {
-        return (this._mode & 0o040000) === 0o040000;
+        return this._checkModeProperty(0o040000);
     }
 
     isFile(): boolean {
-        return (this._mode & 0o100000) === 0o100000;
+        return this._checkModeProperty(0o100000);
     }
 
     isBlockDevice(): boolean {
-        return (this._mode & 0o060000) === 0o060000;
+        return this._checkModeProperty(0o060000);
     }
 
     isCharacterDevice(): boolean {
-        return (this._mode & 0o020000) === 0o020000;
+        return this._checkModeProperty(0o020000);
     }
 
     isSymbolicLink(): boolean {
-        return (this._mode & 0o120000) === 0o120000;
+        return this._checkModeProperty(0o120000);
     }
 
     isFIFO(): boolean {
-        return (this._mode & 0o010000) === 0o010000;
+        return this._checkModeProperty(0o010000);
     }
 
     isSocket(): boolean {
-        return (this._mode & 0o140000) === 0o140000;
+        return this._checkModeProperty(0o140000);
     }
 }
 

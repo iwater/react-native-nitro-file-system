@@ -23,8 +23,8 @@ const SYSCALL: Record<string, string> = {
     close: 'close',
     read: 'read',
     write: 'write',
-    readv: 'readv',
-    writev: 'writev',
+    readv: 'read',
+    writev: 'write',
     // Node's readFile/writeFile report the *open* that failed inside them.
     readFile: 'open',
     writeFile: 'open',
@@ -36,14 +36,14 @@ const SYSCALL: Record<string, string> = {
     ftruncate: 'ftruncate',
     fsync: 'fsync',
     chmod: 'chmod',
-    lchmod: 'lchmod',
+    lchmod: 'open',
     fchmod: 'fchmod',
     chown: 'chown',
     lchown: 'lchown',
     fchown: 'fchown',
     utimes: 'utimes',
-    lutimes: 'lutimes',
-    futimes: 'futimes',
+    lutimes: 'lutime',
+    futimes: 'futime',
     link: 'link',
     symlink: 'symlink',
     readlink: 'readlink',
@@ -130,14 +130,23 @@ function withNodeFields(e: unknown, method: string, args: any[]): unknown {
 
     const syscall = SYSCALL[method]
     const path = typeof args[0] === 'string' ? args[0] : undefined
+    const dest = (method === 'link' || method === 'symlink' || method === 'rename' || method === 'copyFile') && typeof args[1] === 'string'
+        ? args[1]
+        : undefined
     const description = DESCRIPTION[err.code]
 
     // Rebuild the error only when Node's whole message can be produced;
     // otherwise attach what we know to the original error. An error with a real
     // `code` and a slightly different message beats one with no `code` at all.
     let target: any = e
-    if (description && syscall && path !== undefined) {
-        target = new Error(`${err.code}: ${description}, ${syscall} '${path}'`)
+    if (description && syscall) {
+        if (path !== undefined && dest !== undefined) {
+            target = new Error(`${err.code}: ${description}, ${syscall} '${path}' -> '${dest}'`)
+        } else if (path !== undefined) {
+            target = new Error(`${err.code}: ${description}, ${syscall} '${path}'`)
+        } else {
+            target = new Error(`${err.code}: ${description}, ${syscall}`)
+        }
     }
     if (target && typeof target === 'object') {
         // Node inserts them in this order, and `Object.keys(err)` is observable.
@@ -145,6 +154,7 @@ function withNodeFields(e: unknown, method: string, args: any[]): unknown {
         target.code = err.code
         if (syscall) target.syscall = syscall
         if (path !== undefined) target.path = path
+        if (dest !== undefined) target.dest = dest
     }
     return target
 }
