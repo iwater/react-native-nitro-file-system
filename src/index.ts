@@ -2,6 +2,7 @@ import { NitroFileSystem, nodeFsError } from './native'
 import type { Stats as NitroStats, FilePickerOptions, DirectoryPickerOptions, PickedFile, PickedDirectory } from './specs/HybridFileSystem.nitro'
 import { EventEmitter } from 'events'
 import { Buffer } from 'react-native-nitro-buffer'
+import { FileHandle, bindFileHandleOps } from './FileHandle'
 import {
     StatFs,
     Stats,
@@ -102,10 +103,13 @@ function buildOpenFlags(): Record<string, number> {
 export const constants: FsConstants = {
     ...buildOpenFlags(),
     ...POSIX_MODE_AND_ACCESS_CONSTANTS,
+    COPYFILE_EXCL: 1,
+    COPYFILE_FICLONE: 2,
+    COPYFILE_FICLONE_FORCE: 4,
     // The O_* keys are added by the spread above, from the platform. The
     // assertion is needed because their presence cannot be checked statically -
     // which platform they come from is only known at runtime.
-} as FsConstants;
+} as unknown as FsConstants;
 export const FileProtectionKeys = NitroFileSystem.fileProtectionKeys;
 export const bundleUri: string = NitroFileSystem.bundleUri;
 const _bundleAssetHelpers = createBundleAssetHelpers(bundleUri);
@@ -126,9 +130,20 @@ function makeEbadfError(syscall: string): Error {
     return err;
 }
 
+function formatReceivedFs(val: unknown): string {
+    if (val === undefined) return 'undefined';
+    if (val === null) return 'null';
+    if (typeof val === 'string') return `type string ('${val}')`;
+    if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') return `type ${typeof val} (${String(val)})`;
+    if (typeof val === 'symbol') return `type symbol (${String(val)})`;
+    if (typeof val === 'function') return `function ${(val as any).name || ''}`.trim();
+    const ctorName = (val as any)?.constructor?.name;
+    return ctorName ? `an instance of ${ctorName}` : 'an instance of Object';
+}
+
 function validateFd(fd: unknown): number {
     if (typeof fd !== 'number') {
-        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "fd" argument must be of type number. Received type ${typeof fd}`, TypeError);
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "fd" argument must be of type number. Received ${formatReceivedFs(fd)}`, TypeError);
     }
     if (!Number.isInteger(fd) || fd < 0 || fd > 2147483647) {
         throw makeNodeError('ERR_OUT_OF_RANGE', `The value of "fd" is out of range. It must be >= 0 && <= 2147483647. Received ${fd}`, RangeError);
@@ -232,6 +247,7 @@ function toUnixTimestamp(time: string | number | Date): number {
 // --- Implementation ---
 
 export function openSync(path: PathLike, flags: string | number = 'r', mode: number = 0o666): number {
+    validatePathLike(path);
     const flagsNum = getFlags(flags);
     const normalizedPath = normalizePath(path);
     const fd = NitroFileSystem.open(normalizedPath, flagsNum, mode);
@@ -242,6 +258,7 @@ export function openSync(path: PathLike, flags: string | number = 'r', mode: num
         // picked up here from the native layer.
         throw nodeFsError('open', normalizedPath);
     }
+    openFds.add(fd);
     return fd;
 }
 
@@ -250,6 +267,7 @@ export function open(path: PathLike, flags: string | number, mode?: number | Cal
         callback = mode;
         mode = 0o666;
     }
+    validatePathLike(path);
     const modeNum = mode as number || 0o666;
     const flagsNum = getFlags(flags);
     const normalizedPath = normalizePath(path);
@@ -268,6 +286,7 @@ export function open(path: PathLike, flags: string | number, mode?: number | Cal
             if (fd < 0) {
                 callback?.(nodeFsError('open', normalizedPath));
             } else {
+                openFds.add(fd);
                 callback?.(null, fd);
             }
         } catch (e: any) {
@@ -277,8 +296,14 @@ export function open(path: PathLike, flags: string | number, mode?: number | Cal
 }
 
 
+const openFds = new Set<number>();
+
 export function closeSync(fd: number): void {
     validateFd(fd);
+    if (!openFds.has(fd) && fd > 2) {
+        throw makeEbadfError('close');
+    }
+    openFds.delete(fd);
     try {
         NitroFileSystem.close(fd);
     } catch (e) {
@@ -666,8 +691,21 @@ export function statfsSync(path?: PathLike): StatFs;
 export function statfsSync(path: PathLike, options: { bigint: true }): BigIntStatFs;
 export function statfsSync(path: PathLike, options?: StatOptions): StatFs | BigIntStatFs;
 export function statfsSync(path: PathLike = Paths.document || '/', options?: StatOptions): StatFs | BigIntStatFs {
+    validatePathLike(path);
     const normalizedPath = normalizePath(path);
-    const res = NitroFileSystem.statfs(normalizedPath);
+    const raw = NitroFileSystem.statfs(normalizedPath);
+    const res = new StatFs(
+        raw.type,
+        raw.bsize,
+        raw.blocks,
+        raw.bfree,
+        raw.bavail,
+        raw.files,
+        raw.ffree,
+        raw.totalBytes,
+        raw.availableBytes,
+        raw.freeBytes
+    );
     if (options?.bigint) {
         return toBigIntStatFs(res);
     }
@@ -865,6 +903,8 @@ export async function pickDirectory(options: DirectoryPickerOptions = {}): Promi
 
 
 export function copyFileSync(src: PathLike, dest: PathLike, flags: number = 0): void {
+    validatePathLike(src, 'src');
+    validatePathLike(dest, 'dest');
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
     if ((flags & 1) !== 0 && existsSync(normalizedDest)) {
@@ -884,6 +924,8 @@ export function copyFile(src: PathLike, dest: PathLike, flags: number | Callback
         callback = flags;
         flags = 0;
     }
+    validatePathLike(src, 'src');
+    validatePathLike(dest, 'dest');
     const f = flags as number || 0;
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
@@ -898,6 +940,8 @@ export function copyFile(src: PathLike, dest: PathLike, flags: number | Callback
 }
 
 export function cpSync(src: PathLike, dest: PathLike, options?: CpOptions): void {
+    validatePathLike(src, 'src');
+    validatePathLike(dest, 'dest');
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
     const recursive = options?.recursive || false;
@@ -913,6 +957,8 @@ export function cp(src: PathLike, dest: PathLike, options?: CpOptions | Callback
         callback = options;
         options = undefined;
     }
+    validatePathLike(src, 'src');
+    validatePathLike(dest, 'dest');
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
     setImmediate(() => {
@@ -958,10 +1004,11 @@ function validatePathLike(path: unknown, name = 'path'): void {
     if (typeof path === 'string' || Buffer.isBuffer(path) || (typeof path === 'object' && path instanceof URL)) {
         return;
     }
-    throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "${name}" argument must be of type string or an instance of Buffer or URL. Received type ${typeof path}`, TypeError);
+    throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "${name}" argument must be of type string or an instance of Buffer or URL. Received ${formatReceivedFs(path)}`, TypeError);
 }
 
 export function accessSync(path: PathLike, mode: number = constants.F_OK): void {
+    validatePathLike(path);
     const validMode = validateAccessMode(mode);
     const normalizedPath = normalizePath(path);
     NitroFileSystem.access(normalizedPath, validMode);
@@ -972,6 +1019,7 @@ export function access(path: PathLike, mode: number | Callback, callback?: Callb
         callback = mode;
         mode = constants.F_OK;
     }
+    validatePathLike(path);
     const m = validateAccessMode(mode);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
@@ -1057,12 +1105,14 @@ export function fsync(fd: number, callback: Callback): void {
 // --- Phase 2: Permissions & Timestamps ---
 
 export function chmodSync(path: PathLike, mode: number): void {
+    validatePathLike(path);
     const parsedMode = parseFileMode(mode);
     const normalizedPath = normalizePath(path);
     NitroFileSystem.chmod(normalizedPath, parsedMode);
 }
 
 export function chmod(path: PathLike, mode: number, callback?: Callback): void {
+    validatePathLike(path);
     const parsedMode = parseFileMode(mode);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
@@ -1116,14 +1166,24 @@ export function fchmod(fd: number, mode: number, callback?: Callback): void {
     });
 }
 
+function validateUidGid(val: unknown, name: string): void {
+    if (typeof val !== 'number' || !Number.isInteger(val)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "${name}" argument must be of type number. Received ${formatReceivedFs(val)}`, TypeError);
+    }
+}
+
 export function chownSync(path: PathLike, uid: number, gid: number): void {
     validatePathLike(path);
+    validateUidGid(uid, 'uid');
+    validateUidGid(gid, 'gid');
     const normalizedPath = normalizePath(path);
     NitroFileSystem.chown(normalizedPath, uid, gid);
 }
 
 export function chown(path: PathLike, uid: number, gid: number, callback?: Callback): void {
     validatePathLike(path);
+    validateUidGid(uid, 'uid');
+    validateUidGid(gid, 'gid');
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
         try {
@@ -1343,9 +1403,17 @@ export function mkdtemp(prefix: string, options?: any | Callback<string>, callba
 
 
 export function rmSync(path: PathLike, options?: RmOptions): void {
+    validatePathLike(path);
     const normalizedPath = normalizePath(path);
     const recursive = options?.recursive || false;
-    NitroFileSystem.rm(normalizedPath, recursive);
+    try {
+        NitroFileSystem.rm(normalizedPath, recursive);
+    } catch (e: any) {
+        if (options?.force && e && e.code === 'ENOENT') {
+            return;
+        }
+        throw e;
+    }
 }
 
 export function rm(path: PathLike, options?: RmOptions | Callback, callback?: Callback): void {
@@ -1353,6 +1421,7 @@ export function rm(path: PathLike, options?: RmOptions | Callback, callback?: Ca
         callback = options;
         options = undefined;
     }
+    validatePathLike(path);
     const normalizedPath = normalizePath(path);
     setImmediate(() => {
         try {
@@ -1502,7 +1571,26 @@ export function fdatasync(fd: number, callback: Callback): void {
 }
 
 
+function validateAppendData(data: unknown): void {
+    if (typeof data !== 'string' && !Buffer.isBuffer(data) && !ArrayBuffer.isView(data)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${formatReceivedFs(data)}`, TypeError);
+    }
+}
+
+function validateFsEncoding(options: any): BufferEncoding | undefined {
+    const enc = typeof options === 'string' ? options : (options && typeof options === 'object' ? options.encoding : undefined);
+    if (enc !== undefined && enc !== null) {
+        if (typeof enc !== 'string' || !Buffer.isEncoding(enc)) {
+            throw makeNodeError('ERR_INVALID_ARG_VALUE', `The argument '${String(enc)}' is invalid encoding. Received 'encoding'`, TypeError);
+        }
+        return enc as BufferEncoding;
+    }
+    return undefined;
+}
+
 export function appendFileSync(file: PathLike | number | Buffer, data: string | Buffer, options?: { encoding?: BufferEncoding; mode?: number; flag?: string } | BufferEncoding): void {
+    validateAppendData(data);
+    const enc = validateFsEncoding(options);
     let mode = 0o666;
     let flag = 'a';
 
@@ -1511,7 +1599,7 @@ export function appendFileSync(file: PathLike | number | Buffer, data: string | 
         flag = options.flag || flag;
     }
 
-    const buf = typeof data === 'string' ? Buffer.from(data) : data;
+    const buf = typeof data === 'string' ? Buffer.from(data, enc) : data;
 
     // Handle file descriptor
     if (typeof file === 'number') {
@@ -1534,6 +1622,8 @@ export function appendFile(file: PathLike | number | Buffer, data: string | Buff
         callback = options;
         options = undefined;
     }
+    validateAppendData(data);
+    const enc = validateFsEncoding(options);
 
     let mode = 0o666;
     let flag = 'a';
@@ -1543,7 +1633,7 @@ export function appendFile(file: PathLike | number | Buffer, data: string | Buff
         flag = options.flag || flag;
     }
 
-    const buf = typeof data === 'string' ? Buffer.from(data) : data;
+    const buf = typeof data === 'string' ? Buffer.from(data, enc) : data;
 
     if (typeof file === 'number') {
         write(file, buf, (err: Error | null) => {
@@ -1762,11 +1852,11 @@ export function getTempPath(): string {
 
 // --- Promises API ---
 export const promises = {
-    open: async (path: PathLike, flags: string | number = 'r', mode: number = 0o666): Promise<number> => {
+    open: async (path: PathLike, flags: string | number = 'r', mode: number = 0o666): Promise<FileHandle> => {
         return new Promise((resolve, reject) => {
             open(path, flags, mode, (err, fd) => {
                 if (err) reject(err);
-                else resolve(fd!);
+                else resolve(new FileHandle(fd!));
             });
         });
     },
@@ -2075,10 +2165,16 @@ export class StatWatcher extends EventEmitter {
     prev: Stats | null = null;
 
     ref(): this {
+        if (!this || !(this instanceof StatWatcher)) {
+            throw new TypeError("Cannot read properties of null (reading 'Symbol(KFSStatWatcherRefCount)')");
+        }
         return this;
     }
 
     unref(): this {
+        if (!this || !(this instanceof StatWatcher)) {
+            throw new TypeError("Cannot read properties of null (reading 'Symbol(KFSStatWatcherRefCount)')");
+        }
         return this;
     }
 }
@@ -2086,6 +2182,7 @@ export class StatWatcher extends EventEmitter {
 const statWatchers = new Map<string, StatWatcher>();
 
 export function watchFile(filename: PathLike, options: { interval?: number; persistent?: boolean } | ((curr: Stats, prev: Stats) => void), listener?: (curr: Stats, prev: Stats) => void): StatWatcher {
+    validatePathLike(filename);
     const path = normalizePath(filename);
     let interval = 5007;
     let cb: ((curr: Stats, prev: Stats) => void) | undefined;
@@ -2098,6 +2195,13 @@ export function watchFile(filename: PathLike, options: { interval?: number; pers
         cb = listener;
     } else {
         cb = listener;
+    }
+
+    if (typeof interval !== 'number' || Number.isNaN(interval) || interval < 0 || interval > 4294967295) {
+        throw makeNodeError('ERR_OUT_OF_RANGE', `The value of "interval" is out of range. It must be >= 0 && <= 4294967295. Received ${interval}`, RangeError);
+    }
+    if (typeof cb !== 'function') {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "listener" argument must be of type function. Received ${formatReceivedFs(cb)}`, TypeError);
     }
 
     let watcher = statWatchers.get(path);
@@ -2157,6 +2261,7 @@ export function watchFile(filename: PathLike, options: { interval?: number; pers
 }
 
 export function unwatchFile(filename: PathLike, listener?: (curr: Stats, prev: Stats) => void): void {
+    validatePathLike(filename);
     const path = normalizePath(filename);
     const watcher = statWatchers.get(path);
     if (!watcher) return;
@@ -2186,13 +2291,23 @@ export function existsSync(path: PathLike): boolean {
 }
 
 export function exists(path: PathLike, callback: (exists: boolean) => void): void {
-    access(path, constants.F_OK, (err) => {
-        callback(!err);
-    });
+    try {
+        access(path, constants.F_OK, (err) => {
+            callback(!err);
+        });
+    } catch {
+        setImmediate(() => callback(false));
+    }
 }
-(exists as any)[Symbol.for('nodejs.util.promisify.custom')] = (path: PathLike): Promise<boolean> => {
+(exists as any)[Symbol.for('nodejs.util.promisify.custom')] = function exists(path: PathLike): Promise<boolean> {
     return new Promise((resolve) => {
-        exists(path, resolve);
+        try {
+            access(path, constants.F_OK, (err) => {
+                resolve(!err);
+            });
+        } catch {
+            resolve(false);
+        }
     });
 };
 
@@ -2250,6 +2365,126 @@ export function readdir(path: PathLike, options?: { encoding?: BufferEncoding | 
 
 
 // Export default object
+bindFileHandleOps({
+    closeSync,
+    readSync,
+    readvSync,
+    writeSync,
+    writevSync,
+    fstatSync,
+    fchmodSync,
+    fchownSync,
+    fdatasyncSync,
+    fsyncSync,
+    ftruncateSync,
+    futimesSync,
+    appendFileSync,
+    createReadStream,
+    createWriteStream,
+});
+
+export async function openAsBlob(path: PathLike, options?: { type?: string }): Promise<any> {
+    validatePathLike(path);
+    const BlobCtor = (globalThis as any).Blob;
+    if (typeof BlobCtor !== 'function') {
+        throw new Error('Blob is not available');
+    }
+    try {
+        const data = await promises.readFile(path);
+        return new BlobCtor([data], { type: options?.type ?? '' });
+    } catch {
+        throw makeNodeError('ERR_INVALID_ARG_VALUE', 'Unable to open file as blob', TypeError);
+    }
+}
+
+function globToRegex(pattern: string): RegExp {
+    let re = '^';
+    let i = 0;
+    while (i < pattern.length) {
+        const c = pattern[i];
+        if (c === '*') {
+            if (pattern[i + 1] === '*') {
+                if (pattern[i + 2] === '/') {
+                    re += '(?:.*/)?';
+                    i += 3;
+                } else {
+                    re += '.*';
+                    i += 2;
+                }
+            } else {
+                re += '[^/]*';
+                i++;
+            }
+        } else if (c === '?') {
+            re += '[^/]';
+            i++;
+        } else if ('.+^${}()|[]\\'.includes(c)) {
+            re += '\\' + c;
+            i++;
+        } else {
+            re += c;
+            i++;
+        }
+    }
+    re += '$';
+    return new RegExp(re);
+}
+
+export function globSync(patterns: string | string[], options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }): any[] {
+    const list = Array.isArray(patterns) ? patterns : [patterns];
+    if (list.length === 0 && !Array.isArray(patterns)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "patterns" argument must be of type string. Received ${formatReceivedFs(patterns)}`, TypeError);
+    }
+    for (const p of list) {
+        if (typeof p !== 'string') {
+            throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "patterns" argument must be of type string. Received ${formatReceivedFs(p)}`, TypeError);
+        }
+    }
+    const cwd = options?.cwd ? normalizePath(options.cwd) : '.';
+    const regexes = list.map(globToRegex);
+    const results: any[] = [];
+    const exclude = options?.exclude;
+
+    function walk(dir: string, rel: string) {
+        let entries: Dirent[];
+        try {
+            entries = readdirSync(dir, { withFileTypes: true }) as Dirent[];
+        } catch {
+            return;
+        }
+        for (const ent of entries) {
+            const relPath = rel ? `${rel}/${ent.name}` : ent.name;
+            if (exclude && exclude(relPath)) continue;
+            if (regexes.some(r => r.test(relPath))) {
+                results.push(options?.withFileTypes ? ent : relPath);
+            }
+            if (ent.isDirectory()) {
+                walk(`${dir}/${ent.name}`, relPath);
+            }
+        }
+    }
+
+    walk(cwd, '');
+    return results;
+}
+
+export function glob(patterns: string | string[], optionsOrCb: any, callback?: any): void {
+    let options = optionsOrCb;
+    let cb = callback;
+    if (typeof optionsOrCb === 'function') {
+        cb = optionsOrCb;
+        options = undefined;
+    }
+    try {
+        const res = globSync(patterns, options);
+        setImmediate(() => cb?.(null, res));
+    } catch (e) {
+        setImmediate(() => cb?.(e));
+    }
+}
+
+export { FileHandle };
+
 export default {
     // Constants
     constants,
@@ -2357,6 +2592,9 @@ export default {
     WriteStream,
     FileReadStream: ReadStream,
     FileWriteStream: WriteStream,
+    openAsBlob,
+    glob,
+    globSync,
     // Promisified
     promises,
     getBookmark,

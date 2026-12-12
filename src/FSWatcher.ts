@@ -17,28 +17,27 @@ export class FSWatcher extends EventEmitter {
         super();
 
         // Start watching
-        try {
-            this._watcher = NitroFileSystem.watch(filename, (eventType, path) => {
-                const event = eventType as WatchEventType;
-                this.emit('change', event, path);
-            });
-        } catch (e) {
-            // Emit error asynchronously
-            setImmediate(() => this.emit('error', e));
-        }
+        this._watcher = NitroFileSystem.watch(filename, (eventType, path) => {
+            const event = eventType as WatchEventType;
+            this.emit('change', event, path);
+        });
     }
 
     /**
      * Stop watching for changes.
      */
-    close(): this {
+    close(): void {
+        if (!this || !(this instanceof FSWatcher)) {
+            const err = new Error('handle must be a FSEvent') as Error & { code: string };
+            err.code = 'ERR_INTERNAL_ASSERTION';
+            throw err;
+        }
         if (this._watcher && !this._closed) {
             this._watcher.close();
             this._watcher = null;
             this._closed = true;
             this.emit('close');
         }
-        return this;
     }
 
     /**

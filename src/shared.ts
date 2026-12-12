@@ -132,9 +132,9 @@ export interface StatOptions {
 }
 
 export class StatFs implements NitroStatFs {
-    totalBytes: number;
-    availableBytes: number;
-    freeBytes: number;
+    declare totalBytes: number;
+    declare availableBytes: number;
+    declare freeBytes: number;
     type: number;
     bsize: number;
     blocks: number;
@@ -162,13 +162,15 @@ export class StatFs implements NitroStatFs {
         this.bavail = bavail;
         this.files = files;
         this.ffree = ffree;
-        this.totalBytes = totalBytes;
-        this.availableBytes = availableBytes;
-        this.freeBytes = freeBytes;
+        Object.defineProperties(this, {
+            totalBytes: { value: totalBytes, enumerable: false, writable: true, configurable: true },
+            availableBytes: { value: availableBytes, enumerable: false, writable: true, configurable: true },
+            freeBytes: { value: freeBytes, enumerable: false, writable: true, configurable: true },
+        });
     }
 }
 
-export class Stats {
+export class StatsImpl {
     dev: number;
     ino: number;
     mode: number;
@@ -189,7 +191,7 @@ export class Stats {
     birthtime: Date;
 
     constructor(stats?: NitroStats) {
-        if (!stats) {
+        if (!stats || typeof stats !== 'object' || !('dev' in stats)) {
             this.dev = undefined as any;
             this.ino = undefined as any;
             this.mode = undefined as any;
@@ -271,6 +273,15 @@ export class Stats {
         return this._checkModeProperty(0o140000);
     }
 }
+
+Object.defineProperty(StatsImpl, 'name', { value: 'Stats' });
+export type Stats = StatsImpl;
+export const Stats: typeof StatsImpl = new Proxy(StatsImpl, {
+    apply(target, _thisArg, args) {
+        return new (target as any)(...args);
+    },
+});
+Stats.prototype.constructor = Stats;
 
 export class BigIntStats {
     dev: bigint;
@@ -385,8 +396,8 @@ export class Dirent {
         this.parentPath = path ?? '';
     }
 
-    private _checkModeProperty(property: number): boolean {
-        return (this._mode & 0o170000) === property;
+    get path(): string {
+        return this.parentPath;
     }
 
     isDirectory(): boolean {
@@ -419,19 +430,41 @@ export class Dirent {
 }
 
 export function getFlagsFromConstants(
-    c: Pick<FsConstants, 'O_RDONLY' | 'O_WRONLY' | 'O_RDWR' | 'O_CREAT' | 'O_TRUNC' | 'O_APPEND'>,
+    c: Pick<FsConstants, 'O_RDONLY' | 'O_WRONLY' | 'O_RDWR' | 'O_CREAT' | 'O_TRUNC' | 'O_APPEND'> & { O_EXCL?: number; O_SYNC?: number },
     flag: string | number | undefined
 ): number {
     if (typeof flag === 'number') return flag;
     if (flag === undefined) return c.O_RDONLY;
+    const excl = c.O_EXCL ?? 0;
+    const sync = c.O_SYNC ?? 0;
     switch (flag) {
         case 'r': return c.O_RDONLY;
+        case 'rs':
+        case 'sr': return c.O_RDONLY | sync;
         case 'r+': return c.O_RDWR;
+        case 'rs+':
+        case 'sr+': return c.O_RDWR | sync;
         case 'w': return c.O_TRUNC | c.O_CREAT | c.O_WRONLY;
+        case 'wx':
+        case 'xw': return c.O_TRUNC | c.O_CREAT | c.O_WRONLY | excl;
         case 'w+': return c.O_TRUNC | c.O_CREAT | c.O_RDWR;
+        case 'wx+':
+        case 'xw+': return c.O_TRUNC | c.O_CREAT | c.O_RDWR | excl;
         case 'a': return c.O_APPEND | c.O_CREAT | c.O_WRONLY;
+        case 'ax':
+        case 'xa': return c.O_APPEND | c.O_CREAT | c.O_WRONLY | excl;
+        case 'as':
+        case 'sa': return c.O_APPEND | c.O_CREAT | c.O_WRONLY | sync;
         case 'a+': return c.O_APPEND | c.O_CREAT | c.O_RDWR;
-        default: return c.O_RDONLY;
+        case 'ax+':
+        case 'xa+': return c.O_APPEND | c.O_CREAT | c.O_RDWR | excl;
+        case 'as+':
+        case 'sa+': return c.O_APPEND | c.O_CREAT | c.O_RDWR | sync;
+        default: {
+            const err = new TypeError(`The argument 'flags' is invalid. Received '${String(flag)}'`) as TypeError & { code: string };
+            err.code = 'ERR_INVALID_ARG_VALUE';
+            throw err;
+        }
     }
 }
 

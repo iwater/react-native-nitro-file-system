@@ -35,13 +35,21 @@ export class ReadStream extends Readable {
     pending: boolean = false;
     private _waitingReady: boolean = false;
 
-    constructor(path: PathLike | Buffer, options?: ReadStreamOptions) {
+    constructor(path: PathLike | Buffer, options?: ReadStreamOptions | BufferEncoding) {
+        if (typeof options === 'string') {
+            options = { encoding: options };
+        }
         if (options && typeof options === 'object' && options.encoding !== undefined && options.encoding !== null) {
             if (typeof options.encoding !== 'string' || !Buffer.isEncoding(options.encoding)) {
                 const err = new TypeError(`The argument '${options.encoding}' is invalid encoding. Received 'encoding'`) as NodeJS.ErrnoException;
                 err.code = 'ERR_INVALID_ARG_VALUE';
                 throw err;
             }
+        }
+        if (options && typeof options === 'object' && options.start !== undefined && options.end !== undefined && options.start > options.end) {
+            const err = new RangeError(`The value of "start" is out of range. It must be <= "end" (here: ${options.end}). Received ${options.start}`) as NodeJS.ErrnoException;
+            err.code = 'ERR_OUT_OF_RANGE';
+            throw err;
         }
 
         // @ts-ignore
