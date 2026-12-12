@@ -1680,8 +1680,20 @@ export function createWriteStream(path: PathLike | Buffer, options?: string | Wr
 
 export function opendirSync(path: PathLike, options?: any): Dir {
     const normalizedPath = normalizePath(path);
-    const iterator = NitroFileSystem.opendir(normalizedPath);
-    return new Dir(iterator, normalizedPath);
+    try {
+        const iterator = NitroFileSystem.opendir(normalizedPath);
+        return new Dir(iterator, normalizedPath);
+    } catch (e: any) {
+        if (e && typeof e.message === 'string' && /ENOENT|no such file|not found/i.test(e.message)) {
+            const err: any = new Error(`ENOENT: no such file or directory, opendir '${normalizedPath}'`);
+            err.errno = e.errno ?? -2;
+            err.code = 'ENOENT';
+            err.syscall = 'opendir';
+            err.path = normalizedPath;
+            throw err;
+        }
+        throw e;
+    }
 }
 
 export function opendir(path: PathLike, options?: any | ((err: NodeJS.ErrnoException | null, dir: Dir) => void), callback?: (err: NodeJS.ErrnoException | null, dir: Dir) => void): void {

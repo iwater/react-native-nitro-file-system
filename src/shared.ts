@@ -390,31 +390,31 @@ export class Dirent {
     }
 
     isDirectory(): boolean {
-        return this._checkModeProperty(0o040000);
+        return (this._mode & 0o170000) === 0o040000;
     }
 
     isFile(): boolean {
-        return this._checkModeProperty(0o100000);
+        return (this._mode & 0o170000) === 0o100000;
     }
 
     isBlockDevice(): boolean {
-        return this._checkModeProperty(0o060000);
+        return (this._mode & 0o170000) === 0o060000;
     }
 
     isCharacterDevice(): boolean {
-        return this._checkModeProperty(0o020000);
+        return (this._mode & 0o170000) === 0o020000;
     }
 
     isSymbolicLink(): boolean {
-        return this._checkModeProperty(0o120000);
+        return (this._mode & 0o170000) === 0o120000;
     }
 
     isFIFO(): boolean {
-        return this._checkModeProperty(0o010000);
+        return (this._mode & 0o170000) === 0o010000;
     }
 
     isSocket(): boolean {
-        return this._checkModeProperty(0o140000);
+        return (this._mode & 0o170000) === 0o140000;
     }
 }
 
