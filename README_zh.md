@@ -345,7 +345,7 @@ const text = fs.readFileSync(uri, 'utf8');
 - **清理**: `fs.unlink`, `fs.rm`。
 - **实用工具**: `fs.copyFile`。
 
-**注意**: 普通虚拟资源的目录类与权限操作 (`mkdir`, `rename`, `chmod`) **不支持** `content://` URI。对于 `pickDirectory` 返回的 **SAF 目录树 URI**，已支持 `readdir`、`stat`、`mkdir`、`rmdir`（仅限空目录）以及同树内的 `rename`（同目录重命名及 API 24+ 同树移动）；普通文档类 `content://` URI 不支持目录列举和目录操作。
+**注意**: 普通虚拟资源的目录类与权限操作 (`mkdir`, `rmdir`, `rename`, `chmod`) **不支持**普通文档类 `content://` URI。对于 `pickDirectory` 返回的 **SAF 目录树 URI**，已支持 `readdir`、`stat`、`mkdir`、`rmdir`（仅限空目录）以及同树内的 `rename`（同目录重命名及 API 24+ 同树移动）；普通文档类 `content://` URI 不支持目录列举和目录操作。
 
 ```typescript
 // 直接读取 content:// URI
@@ -505,8 +505,8 @@ console.log(entries);
 
 在 Android 上，`pickFiles` 和 `pickDirectory` 返回 `content://` URI。本库会自动尝试获取持久化 URI 权限（`takePersistableUriPermission`），确保应用在系统重启后仍可访问该路径。
 
-- **全面兼容**：Node.js 兼容 API 支持直接使用 `content://` URI 进行读、写及 SAF 目录树列举（`readdir` / `stat`）。
-- **SAF 目录树支持**：对于 `pickDirectory` 返回的目录树 URI，支持使用 `readdir` 和 `stat` 进行深度遍历。
+- **全面兼容**：Node.js 兼容 API 支持直接使用 `content://` URI 进行读写，以及 SAF 目录树 URI 的 `readdir`、`stat`、`mkdir`、`rmdir`（仅限空目录）和同树内 `rename`。
+- **SAF 目录树支持**：对于 `pickDirectory` 返回的目录树 URI，支持使用 `readdir`、`stat`、`mkdir`、`rmdir`（仅限空目录）和同树内 `rename`（同目录重命名及 API 24+ 同树移动）。
 
 ---
 

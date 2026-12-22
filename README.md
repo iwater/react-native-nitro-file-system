@@ -345,7 +345,7 @@ The library supports Android `content://` URIs for the following operations:
 - **Cleanup**: `fs.unlink`, `fs.rm`.
 - **Utility**: `fs.copyFile`.
 
-**Note**: General virtual-resource directory and permission operations (`mkdir`, `rename`, `chmod`) are **not supported** for plain `content://` document URIs. For **SAF tree URIs** returned by `pickDirectory`, `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move) are supported.
+**Note**: General virtual-resource directory and permission operations (`mkdir`, `rmdir`, `rename`, `chmod`) are **not supported** for plain `content://` document URIs. For **SAF tree URIs** returned by `pickDirectory`, `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move) are supported.
 
 ```typescript
 // Read directly from a content:// URI

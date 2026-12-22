@@ -2,7 +2,7 @@
 
 This document tracks the compatibility of `react-native-nitro-file-system` with the standard Node.js `fs` API (target: Node.js 22 semantics).
 
-> Last updated: 2026-12-22. Source baseline: commits through `68e5e6f` plus the `src/glob.ts` Node.js 22 glob alignment (`FileHandle`, `openAsBlob`, full `glob` matcher + `promises.constants`/`glob`/`watch`, `cp` `mode`/`filter`/`excludePatterns`, web fallback parity, `Dir` / `Dirent` / `StatFs` / `StatWatcher` / `FSWatcher` alignment, and Node-style errors).
+> Last updated: 2026-12-22. Source baseline: commits through `3852df5` (`FileHandle`, `openAsBlob`, full Node.js 22 `glob` matcher + `promises.constants`/`glob`/`watch`, `cp` `mode`/`filter`/`excludePatterns`, `hashFile` `sha224`/`sha384`, true nanosecond `BigIntStats`, web fallback parity and `promises.open` type alignment, Android SAF tree `mkdir`/`rmdir`/`rename`, `Dir` / `Dirent` / `StatFs` / `StatWatcher` / `FSWatcher` alignment, and Node-style errors).
 
 ## Summary
 
@@ -24,7 +24,7 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 ### Known Gaps / Caveats
 
 *   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`) and `promises.open` return type (`Promise<FileHandle>`), though it remains a rejecting stub on web.
-*   Android `content://`: general virtual-resource directory and permission operations (`mkdir`, `rename`, `chmod`) are unsupported. SAF tree URIs returned by `pickDirectory` support `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move).
+*   Android `content://`: general virtual-resource directory and permission operations (`mkdir`, `rmdir`, `rename`, `chmod`) are unsupported. SAF tree URIs returned by `pickDirectory` support `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move).
 
 ## API Compatibility Matrix
 
@@ -34,7 +34,7 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 | `fs.constants` | ✅ Implemented | Platform-native `O_*` values from the host OS plus POSIX mode/access constants; keys missing on a platform are omitted like Node. |
 | **Classes** | | |
 | `Stats` | ✅ Implemented | Includes `atime` / `mtime` / `ctime` / `birthtime` `Date`s; Date fields rounded to the millisecond like Node. |
-| `BigIntStats` | ✅ Implemented | Returned when `{ bigint: true }`; Date fields truncated like Node; `*Ns` derived from ms. |
+| `BigIntStats` | ✅ Implemented | Returned when `{ bigint: true }`; Date fields truncated like Node; `atimeNs` / `mtimeNs` / `ctimeNs` / `birthtimeNs` use native second + nanosecond fields, with millisecond fallback when unavailable. |
 | `StatFs` | ✅ Implemented | Node fields plus non-enumerable computed `totalBytes` / `availableBytes` / `freeBytes`. |
 | `Dirent` | ✅ Implemented | `name`, `parentPath`, `path`, and `isFile()` / `isDirectory()` / `isSymbolicLink()` / `isBlockDevice()` / `isCharacterDevice()` / `isFIFO()` / `isSocket()`. |
 | `Dir` | ✅ Implemented | `path`, `read` / `readSync`, `close` / `closeSync`, `entries()`, async iteration; closed dir throws `ERR_DIR_CLOSED`. |
@@ -140,7 +140,7 @@ These are library-specific capabilities beyond Node.js `fs`:
 | :--- | :--- | :--- |
 | `Paths` | ✅ Implemented | Cross-platform cache/document/temp/download/pictures/library/external paths plus URI variants and `availableDiskSpace` / `totalDiskSpace` getters. |
 | URI helpers | ✅ Implemented | `toFileUri`, `normalizePath`, `toPlatformAssetUri`, `getBundleAssetUri`, `bundleUri`. |
-| Android `content://` | ✅ Implemented | Read/write/open/stat/lstat/access/hashFile/unlink/rm/copyFile; SAF tree URIs support `readdir` / `stat`. `mkdir`/`rename`/`chmod` unsupported. |
+| Android `content://` | ✅ Implemented | Read/write/open/stat/lstat/access/hashFile/unlink/rm/copyFile; SAF tree URIs support `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move). General content URIs do not support `mkdir`/`rmdir`/`rename`/`chmod`. |
 | Android & iOS `asset://` | ✅ Implemented | Read-only access, `readdir`, `cp`, `copyFile`, `hashFile`, `realpath`, and stream/open support where listed in README. |
 | iOS `bookmark://` | ✅ Implemented | `getBookmark`, `resolveBookmark`, persistent security-scoped access. |
 | Native picker | ✅ Implemented | `pickFiles`, `pickDirectory` with persistent permissions / bookmarks and `mode: 'open' | 'import'`. |
