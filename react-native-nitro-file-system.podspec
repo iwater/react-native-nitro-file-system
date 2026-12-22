@@ -23,6 +23,13 @@ Pod::Spec.new do |s|
   
   # Add vendored xcframework (Rust binary)
   s.vendored_frameworks = "ios/Frameworks/RustFileSystem.xcframework"
+
+  s.prepare_command = <<-CMD
+    # Remove macOS AppleDouble (._*) resource fork files that break codesign if extracted from a tarball.
+    if [ -d "ios/Frameworks/RustFileSystem.xcframework" ]; then
+      find "ios/Frameworks/RustFileSystem.xcframework" -name "._*" -delete
+    fi
+  CMD
   
   s.pod_target_xcconfig = {
     "HEADER_SEARCH_PATHS" => [
@@ -34,7 +41,8 @@ Pod::Spec.new do |s|
       "\"$(PODS_TARGET_SRCROOT)/nitrogen/generated/ios\"",
       "\"$(PODS_TARGET_SRCROOT)/cpp\"",
       "\"$(PODS_TARGET_SRCROOT)/ios/Frameworks/RustFileSystem.xcframework/ios-arm64/RustFileSystem.framework/Headers\"",
-      "\"$(PODS_TARGET_SRCROOT)/ios/Frameworks/RustFileSystem.xcframework/ios-arm64_x86_64-simulator/RustFileSystem.framework/Headers\""
+      "\"$(PODS_TARGET_SRCROOT)/ios/Frameworks/RustFileSystem.xcframework/ios-arm64_x86_64-simulator/RustFileSystem.framework/Headers\"",
+      "\"$(PODS_TARGET_SRCROOT)/ios/Frameworks/RustFileSystem.xcframework/ios-arm64_x86_64-maccatalyst/RustFileSystem.framework/Headers\""
     ],
     "OTHER_SWIFT_FLAGS" => "-cxx-interoperability-mode=default"
   }

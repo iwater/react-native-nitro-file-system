@@ -54,7 +54,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     mkdir -p target/xcframework
     
     # 构建各个架构
-    IOS_TARGETS=("x86_64-apple-ios" "aarch64-apple-ios-sim" "aarch64-apple-ios")
+    IOS_TARGETS=("x86_64-apple-ios" "aarch64-apple-ios-sim" "aarch64-apple-ios" "x86_64-apple-ios-macabi" "aarch64-apple-ios-macabi")
     
     for target in "${IOS_TARGETS[@]}"; do
         echo "  Building for $target..."
@@ -81,6 +81,14 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     mkdir -p target/universal/ios-device
     cp target/aarch64-apple-ios/release/librn_file_system.dylib \
        target/universal/ios-device/librn_file_system.dylib
+
+    # 创建 Mac Catalyst 动态库
+    echo "  Creating Mac Catalyst dynamic library..."
+    mkdir -p target/universal/ios-macabi
+    xcrun lipo -create \
+        target/x86_64-apple-ios-macabi/release/librn_file_system.dylib \
+        target/aarch64-apple-ios-macabi/release/librn_file_system.dylib \
+        -output target/universal/ios-macabi/librn_file_system.dylib
        
     # 设置正确的 install_name
     echo "  Setting install names..."
@@ -88,14 +96,17 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
         target/universal/ios-sim/librn_file_system.dylib
     install_name_tool -id @rpath/RustFileSystem.framework/RustFileSystem \
         target/universal/ios-device/librn_file_system.dylib
+    install_name_tool -id @rpath/RustFileSystem.framework/Versions/A/RustFileSystem \
+        target/universal/ios-macabi/librn_file_system.dylib
         
     # 创建 Framework 结构
     echo "  Creating Framework structure..."
     FRAMEWORK_SIM="target/universal/ios-sim/RustFileSystem.framework"
     FRAMEWORK_DEVICE="target/universal/ios-device/RustFileSystem.framework"
+    FRAMEWORK_MACABI="target/universal/ios-macabi/RustFileSystem.framework"
     
     # 清理旧的 Framework
-    rm -rf "$FRAMEWORK_SIM" "$FRAMEWORK_DEVICE"
+    rm -rf "$FRAMEWORK_SIM" "$FRAMEWORK_DEVICE" "$FRAMEWORK_MACABI"
     
     # 创建模拟器 Framework
     mkdir -p "$FRAMEWORK_SIM/Headers"
@@ -106,6 +117,20 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     mkdir -p "$FRAMEWORK_DEVICE/Headers"
     cp target/universal/ios-device/librn_file_system.dylib "$FRAMEWORK_DEVICE/RustFileSystem"
     cp include/*.h "$FRAMEWORK_DEVICE/Headers/" 2>/dev/null || echo "Info: No headers found in include/"
+
+    # 创建 Mac Catalyst Framework (macOS deep bundle)
+    mkdir -p "$FRAMEWORK_MACABI/Versions/A/Headers"
+    mkdir -p "$FRAMEWORK_MACABI/Versions/A/Resources"
+    cp target/universal/ios-macabi/librn_file_system.dylib "$FRAMEWORK_MACABI/Versions/A/RustFileSystem"
+    cp include/*.h "$FRAMEWORK_MACABI/Versions/A/Headers/" 2>/dev/null || echo "Info: No headers found in include/"
+    pushd "$FRAMEWORK_MACABI/Versions" > /dev/null
+    ln -s "A" "Current"
+    popd > /dev/null
+    pushd "$FRAMEWORK_MACABI" > /dev/null
+    ln -s "Versions/Current/Headers" "Headers"
+    ln -s "Versions/Current/Resources" "Resources"
+    ln -s "Versions/Current/RustFileSystem" "RustFileSystem"
+    popd > /dev/null
     
     # 创建 Info.plist for Frameworks
     cat > "$FRAMEWORK_SIM/Info.plist" << 'PLIST'
@@ -131,6 +156,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
 </plist>
 PLIST
     cp "$FRAMEWORK_SIM/Info.plist" "$FRAMEWORK_DEVICE/Info.plist"
+    cp "$FRAMEWORK_SIM/Info.plist" "$FRAMEWORK_MACABI/Versions/A/Resources/Info.plist"
     
     # 生成 XCFramework
     echo "  Creating XCFramework..."
@@ -139,6 +165,7 @@ PLIST
     xcodebuild -create-xcframework \
         -framework "$FRAMEWORK_SIM" \
         -framework "$FRAMEWORK_DEVICE" \
+        -framework "$FRAMEWORK_MACABI" \
         -output target/xcframework/RustFileSystem.xcframework
     
     if [ $? -eq 0 ]; then
