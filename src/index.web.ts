@@ -1,7 +1,6 @@
 import type { Buffer } from 'react-native-nitro-buffer';
 import type { ReadableOptions, WritableOptions } from 'stream';
 import type {
-    StatFs,
     FilePickerOptions,
     DirectoryPickerOptions,
     PickedFile,
@@ -21,6 +20,7 @@ import type {
     StatOptions,
 } from './shared';
 import {
+    StatFs,
     Stats,
     BigIntStats,
     Dirent,
@@ -33,6 +33,7 @@ import {
 import { warnWebOnce, webNotSupportedError } from './native.web';
 
 export {
+    StatFs,
     Stats,
     BigIntStats,
     Dirent,
@@ -44,7 +45,6 @@ export type {
     DirectoryPickerOptions,
     PickedFile,
     PickedDirectory,
-    StatFs,
     PathLike,
     HashAlgorithm,
     DiskSpaceInfo,
@@ -383,6 +383,62 @@ export class FSWatcher extends WebEventEmitter {
     }
 }
 
+export class StatWatcher extends WebEventEmitter {
+    listenersList: Array<(curr: Stats, prev: Stats) => void> = [];
+    interval: number = 5007;
+    timer: any = null;
+    prev: Stats | null = null;
+
+    ref(): this {
+        return this;
+    }
+
+    unref(): this {
+        return this;
+    }
+}
+
+export class FileHandle extends WebEventEmitter {
+    get fd(): number {
+        return -1;
+    }
+
+    async appendFile(_data: any, _options?: any): Promise<void> { return rejectWeb(); }
+    async chmod(_mode: number): Promise<void> { return rejectWeb(); }
+    async chown(_uid: number, _gid: number): Promise<void> { return rejectWeb(); }
+    async close(): Promise<void> { return rejectWeb(); }
+    createReadStream(options?: ReadStreamOptions): ReadStream { return new ReadStream('', options); }
+    createWriteStream(options?: WriteStreamOptions): WriteStream { return new WriteStream('', options); }
+    async datasync(): Promise<void> { return rejectWeb(); }
+    async read(..._args: any[]): Promise<any> { return rejectWeb(); }
+    async readFile(_options?: any): Promise<any> { return rejectWeb(); }
+    async *readLines(_options?: any): AsyncGenerator<string, void, undefined> { throwWebUnsupported(); }
+    readableWebStream(_options?: any): any { return throwWebUnsupported(); }
+    async readv(_buffers: any[], _position?: number | null): Promise<any> { return rejectWeb(); }
+    async stat(_options?: any): Promise<Stats | BigIntStats> { return rejectWeb(); }
+    async sync(): Promise<void> { return rejectWeb(); }
+    async truncate(_len?: number): Promise<void> { return rejectWeb(); }
+    async utimes(_atime: any, _mtime: any): Promise<void> { return rejectWeb(); }
+    async write(..._args: any[]): Promise<any> { return rejectWeb(); }
+    async writeFile(_data: any, _options?: any): Promise<void> { return rejectWeb(); }
+    async writev(_buffers: any[], _position?: number | null): Promise<any> { return rejectWeb(); }
+    async [Symbol.asyncDispose](): Promise<void> { return this.close(); }
+}
+
+export { ReadStream as FileReadStream, WriteStream as FileWriteStream };
+
+export async function openAsBlob(_path: PathLike, _options?: { type?: string }): Promise<any> {
+    return rejectWeb();
+}
+
+export function globSync(_patterns: string | string[], _options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }): any[] {
+    return throwWebUnsupported();
+}
+
+export function glob(...args: any[]): void {
+    callbackWebError(args);
+}
+
 // --- Exists ---
 export function existsSync(_path: PathLike): boolean {
     return false;
@@ -505,8 +561,9 @@ export function watch(
     return new FSWatcher(cb);
 }
 
-export function watchFile(_filename: PathLike, _options: any, _listener?: any): void {
+export function watchFile(_filename: PathLike, _options: any, _listener?: any): StatWatcher {
     warnWebOnce();
+    return new StatWatcher();
 }
 
 export function unwatchFile(_filename: PathLike, _listener?: any): void {
@@ -529,6 +586,7 @@ const promisesStatfs = ((_path?: PathLike, _options?: StatOptions): Promise<Stat
 };
 
 export const promises = {
+    constants,
     open: (_path: PathLike, _flags?: string | number, _mode?: number): Promise<number> => rejectWeb(),
     read: (_fd: number, _buffer: Buffer | Uint8Array, _offset: number, _length: number, _position: number | null): Promise<number> => rejectWeb(),
     close: (_fd: number): Promise<void> => rejectWeb(),
@@ -568,6 +626,12 @@ export const promises = {
     lchown: (_path: PathLike, _uid: number, _gid: number): Promise<void> => rejectWeb(),
     lutimes: (_path: PathLike, _atime: string | number | Date, _mtime: string | number | Date): Promise<void> => rejectWeb(),
     opendir: (_path: PathLike, _options?: any): Promise<Dir> => rejectWeb(),
+    glob: async function* (_patterns: string | string[], _options?: any): AsyncGenerator<any, void, undefined> {
+        throwWebUnsupported();
+    },
+    watch: async function* (_filename: PathLike | Buffer, _options?: any): AsyncGenerator<any, void, undefined> {
+        throwWebUnsupported();
+    },
 };
 
 export default {
@@ -664,10 +728,18 @@ export default {
     fdatasyncSync,
     Stats,
     BigIntStats,
+    StatFs,
+    StatWatcher,
     Dirent,
     Dir,
+    FileHandle,
     ReadStream,
     WriteStream,
+    FileReadStream: ReadStream,
+    FileWriteStream: WriteStream,
+    openAsBlob,
+    glob,
+    globSync,
     FSWatcher,
     promises,
     getBookmark,

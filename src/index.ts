@@ -1744,7 +1744,8 @@ export function writeFileSync(path: PathLike, data: string | Buffer | Uint8Array
 export * from './Dir';
 export * from './ReadStream';
 export * from './WriteStream';
-export type { FSWatcher, WatchEventType, WatchListener } from './FSWatcher';
+export { FSWatcher } from './FSWatcher';
+export type { WatchEventType, WatchListener } from './FSWatcher';
 
 import { ReadStream, ReadStreamOptions } from './ReadStream';
 import { WriteStream, WriteStreamOptions } from './WriteStream';
@@ -1852,6 +1853,7 @@ export function getTempPath(): string {
 
 // --- Promises API ---
 export const promises = {
+    constants,
     open: async (path: PathLike, flags: string | number = 'r', mode: number = 0o666): Promise<FileHandle> => {
         return new Promise((resolve, reject) => {
             open(path, flags, mode, (err, fd) => {
@@ -2153,6 +2155,93 @@ export const promises = {
                 else resolve(dir);
             });
         });
+    },
+    glob: async function* (
+        patterns: string | string[],
+        options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }
+    ): AsyncGenerator<any, void, undefined> {
+        const res = globSync(patterns, options);
+        for (const item of res) {
+            yield item;
+        }
+    },
+    watch: async function* (
+        filename: PathLike | Buffer,
+        options?: { persistent?: boolean; recursive?: boolean; encoding?: BufferEncoding; signal?: AbortSignal }
+    ): AsyncGenerator<{ eventType: WatchEventType; filename: Parameters<WatchListener>[1] | null }, void, undefined> {
+        const signal = options?.signal;
+        if (signal?.aborted) {
+            const err = makeNodeError('ABORT_ERR', 'The operation was aborted', Error);
+            err.name = 'AbortError';
+            throw err;
+        }
+
+        const queue: Array<{ eventType: WatchEventType; filename: Parameters<WatchListener>[1] | null }> = [];
+        let pendingError: unknown = null;
+        let hasError = false;
+        let done = false;
+        let notify: (() => void) | null = null;
+
+        const wake = () => {
+            if (notify) {
+                const fn = notify;
+                notify = null;
+                fn();
+            }
+        };
+
+        const watcher = watch(filename, options, (eventType, changedFilename) => {
+            queue.push({ eventType, filename: changedFilename ?? null });
+            wake();
+        });
+
+        const onError = (err: unknown) => {
+            pendingError = err;
+            hasError = true;
+            done = true;
+            wake();
+        };
+
+        const onClose = () => {
+            done = true;
+            wake();
+        };
+
+        const onAbort = () => {
+            const err = makeNodeError('ABORT_ERR', 'The operation was aborted', Error);
+            err.name = 'AbortError';
+            pendingError = err;
+            hasError = true;
+            done = true;
+            watcher.close();
+            wake();
+        };
+
+        watcher.on('error', onError);
+        watcher.on('close', onClose);
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        try {
+            while (true) {
+                while (queue.length > 0) {
+                    yield queue.shift()!;
+                }
+                if (hasError) {
+                    throw pendingError;
+                }
+                if (done) {
+                    return;
+                }
+                await new Promise<void>((resolve) => {
+                    notify = resolve;
+                });
+            }
+        } finally {
+            signal?.removeEventListener('abort', onAbort);
+            watcher.removeListener('error', onError);
+            watcher.removeListener('close', onClose);
+            watcher.close();
+        }
     },
 };
 
@@ -2588,6 +2677,8 @@ export default {
     StatWatcher,
     Dirent,
     Dir,
+    FileHandle,
+    FSWatcher,
     ReadStream,
     WriteStream,
     FileReadStream: ReadStream,
