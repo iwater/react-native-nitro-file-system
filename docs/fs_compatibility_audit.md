@@ -24,7 +24,7 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 ### Known Gaps / Caveats
 
 *   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`) and `promises.open` return type (`Promise<FileHandle>`), though it remains a rejecting stub on web.
-*   Android `content://`: general virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are unsupported; directory listing (`readdir`) and `stat` are only available for SAF tree URIs returned by `pickDirectory`.
+*   Android `content://`: general virtual-resource directory and permission operations (`mkdir`, `rename`, `chmod`) are unsupported. SAF tree URIs returned by `pickDirectory` support `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move).
 
 ## API Compatibility Matrix
 

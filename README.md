@@ -345,7 +345,7 @@ The library supports Android `content://` URIs for the following operations:
 - **Cleanup**: `fs.unlink`, `fs.rm`.
 - **Utility**: `fs.copyFile`.
 
-**Note**: General virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are **not supported** for `content://` URIs. Directory listing is limited to SAF tree URIs returned by `pickDirectory` (`readdir` and `stat` are supported there); plain document `content://` URIs cannot be listed.
+**Note**: General virtual-resource directory and permission operations (`mkdir`, `rename`, `chmod`) are **not supported** for plain `content://` document URIs. For **SAF tree URIs** returned by `pickDirectory`, `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename` (same-directory rename and API 24+ same-tree move) are supported.
 
 ```typescript
 // Read directly from a content:// URI
@@ -509,7 +509,7 @@ When `requestLongTermAccess: true` is passed to `pickFiles` or when using `pickD
 
 On Android, `pickFiles` and `pickDirectory` return `content://` URIs. The library automatically requests persistable URI permissions when possible, ensuring the app maintains access after reboot.
 
-- **Compatibility**: The Node.js-compatible API handles `content://` URIs for reading, writing, and SAF tree directory listing (`readdir` / `stat`).
+- **Compatibility**: The Node.js-compatible API handles `content://` URIs for reading and writing, and SAF tree URIs for `readdir`, `stat`, `mkdir`, `rmdir` (empty directories only), and same-tree `rename`.
 - **SAF Tree Support**: `readdir` and `stat` are supported for directory tree URIs returned by `pickDirectory`.
 
 ---

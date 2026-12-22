@@ -345,7 +345,7 @@ const text = fs.readFileSync(uri, 'utf8');
 - **清理**: `fs.unlink`, `fs.rm`。
 - **实用工具**: `fs.copyFile`。
 
-**注意**: 普通虚拟资源的目录类操作 (`mkdir`, `rename`, `chmod`) **不支持** `content://` URI。目录列举仅限 `pickDirectory` 返回的 SAF 目录树 URI（支持 `readdir` 和 `stat`）；普通文档类 `content://` URI 不支持列举。
+**注意**: 普通虚拟资源的目录类与权限操作 (`mkdir`, `rename`, `chmod`) **不支持** `content://` URI。对于 `pickDirectory` 返回的 **SAF 目录树 URI**，已支持 `readdir`、`stat`、`mkdir`、`rmdir`（仅限空目录）以及同树内的 `rename`（同目录重命名及 API 24+ 同树移动）；普通文档类 `content://` URI 不支持目录列举和目录操作。
 
 ```typescript
 // 直接读取 content:// URI
