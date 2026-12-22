@@ -23,7 +23,6 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 
 ### Known Gaps / Caveats
 
-*   `BigIntStats` exposes `atimeNs` / `mtimeNs` / `ctimeNs` / `birthtimeNs` derived from millisecond timestamps (`ms * 1_000_000n`), not true nanosecond precision.
 *   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`) and `promises.open` return type (`Promise<FileHandle>`), though it remains a rejecting stub on web.
 *   Android `content://`: general virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are unsupported; directory listing (`readdir`) and `stat` are only available for SAF tree URIs returned by `pickDirectory`.
 
