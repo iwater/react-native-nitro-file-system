@@ -250,6 +250,206 @@ public class NitroFileSystemUtils {
     }
 
     /**
+     * Finds a direct child document's ID and MIME type by display name inside a SAF tree parent.
+     * Returns [documentId, mimeType] or null if not found.
+     */
+    private static String[] findChildDocument(ContentResolver resolver, Uri treeUri, String parentDocId, String displayName) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        try (Cursor cursor = resolver.query(
+                childrenUri,
+                new String[]{
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                },
+                null, null, null)) {
+            if (cursor == null) return null;
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(1);
+                if (displayName.equals(name)) {
+                    return new String[]{cursor.getString(0), cursor.getString(2)};
+                }
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "findChildDocument failed for " + displayName, e);
+        }
+        return null;
+    }
+
+    /**
+     * Creates a directory inside a SAF tree URI.
+     * Supports path-augmented tree URIs (e.g. content://auth/tree/rootId/a/b).
+     */
+    public static boolean mkdirContentUri(String uriString, boolean recursive) {
+        ContentResolver resolver = getContentResolver();
+        if (resolver == null) return false;
+        try {
+            Uri rawUri = Uri.parse(uriString);
+            if (!"content".equals(rawUri.getScheme())) return false;
+
+            List<String> segments = rawUri.getPathSegments();
+            if (segments.size() < 2 || !"tree".equals(segments.get(0))) {
+                return false;
+            }
+            // Extract relative path segments after "tree/{treeId}" (or after "document/{docId}")
+            String authority = rawUri.getAuthority();
+            String treeId = segments.get(1);
+            Uri treeUri = DocumentsContract.buildTreeDocumentUri(authority, treeId);
+
+            List<String> relParts = new ArrayList<>();
+            if (segments.size() >= 4 && "document".equals(segments.get(2))) {
+                String docId = segments.get(3);
+                if (docId.equals(treeId)) {
+                    return recursive;
+                }
+                if (docId.startsWith(treeId + "/")) {
+                    String tail = docId.substring(treeId.length() + 1);
+                    for (String part : tail.split("/")) {
+                        if (!part.isEmpty()) relParts.add(part);
+                    }
+                } else {
+                    return false;
+                }
+            } else {
+                for (int i = 2; i < segments.size(); i++) {
+                    String part = segments.get(i);
+                    if (!part.isEmpty()) relParts.add(part);
+                }
+            }
+
+            if (relParts.isEmpty()) {
+                return recursive;
+            }
+
+            String currentDocId = treeId;
+            for (int i = 0; i < relParts.size(); i++) {
+                String part = relParts.get(i);
+                boolean isLast = (i == relParts.size() - 1);
+                String[] existing = findChildDocument(resolver, treeUri, currentDocId, part);
+                if (existing != null) {
+                    boolean isDir = DocumentsContract.Document.MIME_TYPE_DIR.equals(existing[1]);
+                    if (!isDir) {
+                        return false;
+                    }
+                    if (isLast) {
+                        return recursive;
+                    }
+                    currentDocId = existing[0];
+                } else {
+                    if (!isLast && !recursive) {
+                        return false;
+                    }
+                    Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, currentDocId);
+                    Uri created = DocumentsContract.createDocument(
+                            resolver,
+                            parentUri,
+                            DocumentsContract.Document.MIME_TYPE_DIR,
+                            part);
+                    if (created == null) {
+                        return false;
+                    }
+                    currentDocId = DocumentsContract.getDocumentId(created);
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "mkdirContentUri failed: " + uriString, e);
+            return false;
+        }
+    }
+
+    /**
+     * Removes an empty directory inside a SAF tree URI.
+     */
+    public static boolean rmdirContentUri(String uriString) {
+        ContentResolver resolver = getContentResolver();
+        if (resolver == null) return false;
+        try {
+            Uri uri = prepareUri(uriString);
+            if (!DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(context, uri)) {
+                return false;
+            }
+            String[] children = listContentUri(uriString);
+            if (children != null && children.length > 0) {
+                return false;
+            }
+            return DocumentsContract.deleteDocument(resolver, uri);
+        } catch (Exception e) {
+            Log.e(TAG, "rmdirContentUri failed: " + uriString, e);
+            return false;
+        }
+    }
+
+    private static String getParentDocumentId(String docId) {
+        int slash = docId.lastIndexOf('/');
+        if (slash <= 0) return null;
+        return docId.substring(0, slash);
+    }
+
+    private static String getDisplayNameFromDocId(String docId) {
+        int slash = docId.lastIndexOf('/');
+        return slash >= 0 ? docId.substring(slash + 1) : docId;
+    }
+
+    /**
+     * Renames or moves a document/directory within a SAF tree URI.
+     * Supports same-directory rename and same-tree move (API 24+).
+     */
+    public static boolean renameContentUri(String oldUriString, String newUriString) {
+        ContentResolver resolver = getContentResolver();
+        if (resolver == null) return false;
+        try {
+            Uri oldUri = prepareUri(oldUriString);
+            Uri newUri = prepareUri(newUriString);
+            if (!DocumentsContract.isTreeUri(oldUri) || !DocumentsContract.isTreeUri(newUri)) {
+                return false;
+            }
+            if (!String.valueOf(oldUri.getAuthority()).equals(String.valueOf(newUri.getAuthority()))) {
+                return false;
+            }
+            String oldTreeId = DocumentsContract.getTreeDocumentId(oldUri);
+            String newTreeId = DocumentsContract.getTreeDocumentId(newUri);
+            if (!oldTreeId.equals(newTreeId)) {
+                return false;
+            }
+
+            String oldDocId = DocumentsContract.getDocumentId(oldUri);
+            String newDocId = DocumentsContract.getDocumentId(newUri);
+            if (oldDocId.equals(newDocId)) {
+                return true;
+            }
+
+            String oldParentId = getParentDocumentId(oldDocId);
+            String newParentId = getParentDocumentId(newDocId);
+            String newName = getDisplayNameFromDocId(newDocId);
+            String oldName = getDisplayNameFromDocId(oldDocId);
+
+            Uri currentUri = oldUri;
+            if (oldParentId != null && newParentId != null && !oldParentId.equals(newParentId)) {
+                if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N) {
+                    return false;
+                }
+                Uri treeUri = DocumentsContract.buildTreeDocumentUri(oldUri.getAuthority(), oldTreeId);
+                Uri srcParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, oldParentId);
+                Uri dstParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, newParentId);
+                currentUri = DocumentsContract.moveDocument(resolver, currentUri, srcParentUri, dstParentUri);
+                if (currentUri == null) {
+                    return false;
+                }
+            }
+
+            if (!oldName.equals(newName)) {
+                Uri renamed = DocumentsContract.renameDocument(resolver, currentUri, newName);
+                return renamed != null;
+            }
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "renameContentUri failed: " + oldUriString + " -> " + newUriString, e);
+            return false;
+        }
+    }
+
+    /**
      * Efficiently copy data between URIs (content:// or file://)
      */
     public static boolean copyContentUri(String sourceUriString, String destUriString) {
@@ -424,11 +624,14 @@ public class NitroFileSystemUtils {
             Uri uri = prepareUri(uriString);
             Uri childrenUri;
             
-            if (DocumentsContract.isTreeUri(uri)) {
-                childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, 
+            if (DocumentsContract.isDocumentUri(reactContext, uri) && DocumentsContract.isTreeUri(uri)) {
+                childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri,
+                    DocumentsContract.getDocumentId(uri));
+            } else if (DocumentsContract.isTreeUri(uri)) {
+                childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri,
                     DocumentsContract.getTreeDocumentId(uri));
             } else if (DocumentsContract.isDocumentUri(reactContext, uri)) {
-                childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, 
+                childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri,
                     DocumentsContract.getDocumentId(uri));
             } else {
                 return null;

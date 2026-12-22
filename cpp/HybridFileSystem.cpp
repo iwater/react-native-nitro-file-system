@@ -868,6 +868,31 @@ Stats HybridFileSystem::fstat(double fd) {
 void HybridFileSystem::mkdir(const std::string &rawPath, double mode,
                              bool recursive) {
   std::string path = normalizePath(rawPath);
+#ifdef __ANDROID__
+  if (path.find("content://") == 0) {
+    JNIEnv *env = getJNIEnv();
+    if (env) {
+      jclass cls =
+          env->FindClass("com/margelo/nitro/node_fs/NitroFileSystemUtils");
+      if (cls) {
+        jmethodID mid = env->GetStaticMethodID(cls, "mkdirContentUri",
+                                               "(Ljava/lang/String;Z)Z");
+        if (mid) {
+          jstring jUri = env->NewStringUTF(path.c_str());
+          bool ok = env->CallStaticBooleanMethod(
+              cls, mid, jUri, static_cast<jboolean>(recursive));
+          env->DeleteLocalRef(jUri);
+          env->DeleteLocalRef(cls);
+          if (ok)
+            return;
+        } else {
+          env->DeleteLocalRef(cls);
+        }
+      }
+    }
+    throw std::runtime_error("mkdir failed: " + path);
+  }
+#endif
   if (!rn_fs_mkdir(path.c_str(), static_cast<uint32_t>(mode), recursive)) {
     throw std::runtime_error("mkdir failed: " + path);
   }
@@ -875,6 +900,30 @@ void HybridFileSystem::mkdir(const std::string &rawPath, double mode,
 
 void HybridFileSystem::rmdir(const std::string &rawPath) {
   std::string path = normalizePath(rawPath);
+#ifdef __ANDROID__
+  if (path.find("content://") == 0) {
+    JNIEnv *env = getJNIEnv();
+    if (env) {
+      jclass cls =
+          env->FindClass("com/margelo/nitro/node_fs/NitroFileSystemUtils");
+      if (cls) {
+        jmethodID mid = env->GetStaticMethodID(cls, "rmdirContentUri",
+                                               "(Ljava/lang/String;)Z");
+        if (mid) {
+          jstring jUri = env->NewStringUTF(path.c_str());
+          bool ok = env->CallStaticBooleanMethod(cls, mid, jUri);
+          env->DeleteLocalRef(jUri);
+          env->DeleteLocalRef(cls);
+          if (ok)
+            return;
+        } else {
+          env->DeleteLocalRef(cls);
+        }
+      }
+    }
+    throw std::runtime_error("rmdir failed: " + path);
+  }
+#endif
   if (rn_fs_rmdir(path.c_str()) != 0) {
     throw std::runtime_error("rmdir failed: " + path);
   }
@@ -990,6 +1039,33 @@ void HybridFileSystem::rename(const std::string &rawOldPath,
                                const std::string &rawNewPath) {
   std::string oldPath = normalizePath(rawOldPath);
   std::string newPath = normalizePath(rawNewPath);
+#ifdef __ANDROID__
+  if (oldPath.find("content://") == 0 && newPath.find("content://") == 0) {
+    JNIEnv *env = getJNIEnv();
+    if (env) {
+      jclass cls =
+          env->FindClass("com/margelo/nitro/node_fs/NitroFileSystemUtils");
+      if (cls) {
+        jmethodID mid = env->GetStaticMethodID(
+            cls, "renameContentUri",
+            "(Ljava/lang/String;Ljava/lang/String;)Z");
+        if (mid) {
+          jstring jOld = env->NewStringUTF(oldPath.c_str());
+          jstring jNew = env->NewStringUTF(newPath.c_str());
+          bool ok = env->CallStaticBooleanMethod(cls, mid, jOld, jNew);
+          env->DeleteLocalRef(jOld);
+          env->DeleteLocalRef(jNew);
+          env->DeleteLocalRef(cls);
+          if (ok)
+            return;
+        } else {
+          env->DeleteLocalRef(cls);
+        }
+      }
+    }
+    throw std::runtime_error("rename failed: " + oldPath);
+  }
+#endif
   if (rn_fs_rename(oldPath.c_str(), newPath.c_str()) != 0) {
     throw std::runtime_error("rename failed");
   }
