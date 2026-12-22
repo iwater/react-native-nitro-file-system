@@ -4,7 +4,7 @@
 
 [![license](https://img.shields.io/badge/license-ISC-blue.svg)](https://github.com/iwater/rn-http-server/blob/main/LICENSE)
 [![platform](https://img.shields.io/badge/platform-ios%20%7C%20android%20%7C%20macos%20%7C%20web-lightgrey.svg)]()
-[![compatibility](https://img.shields.io/badge/Node.js-100%25%20fs-green.svg)]()
+[![compatibility](https://img.shields.io/badge/Node.js-22%20aligned-green.svg)]()
 [English Documentation](./README.md)
 
 ## 特性
@@ -13,10 +13,13 @@
 - 📦 **零拷贝二进制处理**：借助 `ArrayBuffer` 和 `NitroBuffer` 高效处理大文件，避免内存溢出。
 - 🛠️ **Node.js 兼容 API**：支持 `readFile`, `writeFile`, `mkdir`, `stat` 等常用 `fs` 方法（同步与异步）。
 - 🏗️ **流式支持**：内置 `ReadStream` 和 `WriteStream`，适用于大数据流处理。
-- 📂 **目录与监听**：支持目录迭代查询及文件系统变更监听。
+- 📂 **目录与监听**：支持 Node.js 风格目录迭代（`opendir` / `Dir` 异步迭代、`Dirent`）、`watch` / `FSWatcher`，以及轮询式 `watchFile`（返回 `StatWatcher`）。
 - 🌐 **URL 路径协议支持**：支持 `file://`、`bookmark://` (iOS)、`content://` (Android) 和 `asset://` URI，并提供 `toFileUri` / `normalizePath` 辅助。
 - 💾 **磁盘空间查询**：提供与 Node.js 18.15+ 一致的 `statfs` / `statfsSync`，以及 `Paths.availableDiskSpace` / `Paths.totalDiskSpace` 属性。
-- ⚡ **流式文件哈希**：支持 `promises.hashFile` 与 `hashFileSync`（`md5`, `sha1`, `sha256`, `sha512` 等），底层后台流式分块计算，不占用 JS 堆内存。
+- ⚡ **流式文件哈希**：支持 `promises.hashFile` 与 `hashFileSync`（`md5`, `sha1`, `sha256`, `sha512`），底层后台流式分块计算，不占用 JS 堆内存。
+- 🧩 **FileHandle API**：`fs.promises.open()` 返回完整的 `FileHandle`，支持流式读写、`readFile` / `writeFile`、`readLines`、`readableWebStream`、`readv` / `writev`、`stat`、`truncate`、`utimes`、`chmod` / `chown`、`sync` / `datasync` 及 `Symbol.asyncDispose`。
+- 🔎 **Glob 与 Blob 辅助**：内置 `fs.glob` / `fs.globSync` 模式匹配，以及 `fs.openAsBlob` 用于将文件或内置资源包装为 Web `Blob`。
+- 🧯 **Node.js 风格错误**：原生错误统一转换为 Node 风格错误对象（`code`、`errno`、`syscall`、`path`、`dest`），并按 Node 22 行为进行参数校验。
 - 🔄 **`react-native-fs` 兼容层**：提供 `react-native-nitro-file-system/rnfs-compat` 子路径，支持平滑迁移老旧项目及依赖库。
 - 🌍 **Web 优雅降级**：内置 Web 平台桩实现，确保 Expo Web / Metro Web 打包不崩溃。
 - 🔓 **原生选择器**：内置跨平台文件与目录选择器，支持持久化访问权限。
@@ -47,18 +50,21 @@ yarn add react-native-nitro-file-system react-native-nitro-modules react-native-
 
 | 类别 | 状态 | 支持的方法 |
 | :--- | :--- | :--- |
-| **文件 I/O** | ✅ 100% | `open`, `read`, `write`, `close`, `readFile`, `writeFile`, `appendFile`, `truncate`, `fsync`, `readv`, `writev` |
+| **文件 I/O** | ✅ 100% | `open`, `openSync`, `read`, `write`, `close`, `readFile`, `writeFile`, `appendFile`, `truncate`, `ftruncate`, `fsync`, `fdatasync`, `readv`, `writev`, `openAsBlob` |
+| **FileHandle** | ✅ 100% | `fs.promises.open()` → `FileHandle` (`read`, `write`, `readv`, `writev`, `readFile`, `writeFile`, `appendFile`, `readLines`, `readableWebStream`, `stat`, `truncate`, `utimes`, `chmod`, `chown`, `sync`, `datasync`, `createReadStream`, `createWriteStream`, `close`, `Symbol.asyncDispose`) |
 | **元数据** | ✅ 100% | `stat`, `lstat`, `fstat`, `access`, `utimes`, `futimes`, `lutimes` (支持 `bigint`) |
 | **磁盘与空间** | ✅ 100% | `statfs`, `statfsSync`, `fs.promises.statfs` (支持 `bigint`) |
 | **目录操作** | ✅ 100% | `mkdir`, `rmdir`, `readdir`, `rm`, `mkdtemp`, `opendir` (`Dir` 类), `cp` |
+| **Glob 匹配** | ✅ 100% | `glob`, `globSync`, `fs.promises.glob`（返回异步迭代器，支持 `*`, `**`, `?` 及 `cwd`, `exclude`, `withFileTypes`） |
 | **权限管理** | ✅ 100% | `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown` |
-| **链接** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath` |
+| **链接** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath`（含 `realpath.native` 别名） |
 | **文件哈希** | ✅ 100% | `hashFileSync`, `fs.promises.hashFile` (流式无阻塞) |
-| **文件监听** | ✅ 100% | `watch`, `watchFile`, `unwatchFile` |
-| **流式处理** | ✅ 100% | `createReadStream`, `createWriteStream` |
+| **文件监听** | ✅ 100% | `watch`, `watchFile` (返回 `StatWatcher`), `unwatchFile` |
+| **流式处理** | ✅ 100% | `createReadStream`, `createWriteStream` (`ReadStream` / `WriteStream`，别名 `FileReadStream` / `FileWriteStream`) |
 | **原生选择器**| ✅ 100% | `pickFiles`, `pickDirectory` (支持持久化权限与安全书签) |
 | **兼容层** | ✅ 100% | `react-native-nitro-file-system/rnfs-compat` (`RNFS` 全套主流 API) |
-| **Promises** | ✅ 100% | `fs.promises.*` (全功能覆盖) |
+| **Promises** | ✅ 100% | `fs.promises.*` 常用 API，含 `constants`、`glob`、`watch` |
+| **错误处理** | ✅ 已对齐 | Node 风格错误（`code`, `errno`, `syscall`, `path`, `dest`）及 Node 22 兼容参数校验 |
 
 ## 标准路径 (Paths)
 
@@ -182,7 +188,103 @@ const md5 = fs.hashFileSync('/path/to/data.bin', 'md5');
 const assetHash = await fs.promises.hashFile('asset://weights.bin', 'sha512');
 ```
 
-- **支持算法**：`'md5'` | `'sha1'` | `'sha224'` | `'sha256'` | `'sha384'` | `'sha512'`。
+- **支持算法**：`'md5'` | `'sha1'` | `'sha256'` | `'sha512'`。（原生层同时兼容 `'sha-256'`、`'sha-512'` 等带连字符别名，但 TypeScript 类型仅列出规范名称。）
+
+### FileHandle 与 Promises `open`
+
+`fs.promises.open()` 会解析为兼容 Node.js 的 `FileHandle`；`fs.open()` 仍返回数字文件描述符，便于回调/同步风格代码使用。
+
+```typescript
+import fs, { FileHandle } from 'react-native-nitro-file-system';
+
+const handle: FileHandle = await fs.promises.open('/path/to/file.txt', 'w+');
+await handle.writeFile('你好 Nitro!');
+await handle.sync();
+
+const text = await handle.readFile({ encoding: 'utf8' });
+const info = await handle.stat();
+console.log(text, info.size);
+
+await handle.close();
+// 或者使用异步销毁语法：
+// await handle[Symbol.asyncDispose]();
+```
+
+`FileHandle` 支持 `read`, `write`, `readv`, `writev`, `readFile`, `writeFile`, `appendFile`, `readLines`, `readableWebStream`, `stat`, `truncate`, `utimes`, `chmod`, `chown`, `sync`, `datasync`, `createReadStream`, `createWriteStream`, `close`, `fd` 及 `Symbol.asyncDispose`。对已关闭句柄的异步操作会以 `EBADF` 错误拒绝。
+
+### Glob 与 Blob 辅助
+
+```typescript
+import fs from 'react-native-nitro-file-system';
+
+// 同步 glob：默认返回相对路径字符串
+const sources = fs.globSync('src/**/*.ts', { cwd: fs.Paths.document });
+
+// 返回 Dirent 对象
+const entries = fs.globSync('assets/**/*.png', {
+  cwd: fs.Paths.document,
+  withFileTypes: true,
+});
+
+// 回调风格 glob
+fs.glob(
+  'config/*.json',
+  { cwd: fs.Paths.document, exclude: (p) => p.includes('/private/') },
+  (err, matches) => {
+    if (err) throw err;
+    console.log(matches);
+  },
+);
+
+// 将文件或内置资源包装为 Web Blob
+const blob = await fs.openAsBlob('asset://models/config.bin', {
+  type: 'application/octet-stream',
+});
+```
+
+- **Glob**：支持 `*`、`**`、`?` 模式以及 `cwd`、`exclude`、`withFileTypes` 选项；`fs.promises.glob` 暂未导出。
+- **openAsBlob**：通过 `fs.promises.readFile()` 读取内容并包装为全局 `Blob`（运行环境需提供 `Blob` 构造函数）。
+
+### 目录迭代 (`Dir` 与 `Dirent`)
+
+```typescript
+import fs from 'react-native-nitro-file-system';
+
+const dir = await fs.promises.opendir('/path/to/directory');
+try {
+  let entry;
+  while ((entry = await dir.read()) !== null) {
+    console.log(entry.name, entry.parentPath, entry.isFile(), entry.isDirectory());
+  }
+} finally {
+  await dir.close();
+}
+
+// 或者让异步迭代器在遍历结束后自动关闭目录：
+const iterDir = fs.opendirSync('/path/to/directory');
+for await (const entry of iterDir) {
+  console.log(entry.name);
+}
+```
+
+`Dir` 提供 `path`、`read` / `readSync`、`close` / `closeSync`、`entries()` 和异步迭代（`[Symbol.asyncIterator]` 在遍历结束时自动关闭目录）。对已关闭 `Dir` 调用方法会抛出 `ERR_DIR_CLOSED`。`readdirSync(path, { withFileTypes: true })` 返回的 `Dirent[]` 条目包含 `name`、`parentPath`、`path` 以及 `isFile()` / `isDirectory()` / `isSymbolicLink()` / `isBlockDevice()` / `isCharacterDevice()` / `isFIFO()` / `isSocket()`。
+
+### Node 风格错误与参数校验
+
+原生失败会被转换为 Node.js 风格错误：
+
+```typescript
+try {
+  fs.statSync('/missing');
+} catch (err: any) {
+  console.log(err.code);     // 'ENOENT'
+  console.log(err.errno);    // 负的 errno
+  console.log(err.syscall);  // 'stat'
+  console.log(err.path);     // '/missing'
+}
+```
+
+双路径操作（`rename`、`link`、`symlink`、`copyFile`）会在适用时附加 `err.dest`。参数校验按 Node 22 风格处理，包括非法文件描述符返回 `EBADF`、非法编码返回 `ERR_INVALID_ARG_VALUE`、`COPYFILE_EXCL` 触发 `EEXIST`，以及 `mkdirSync(..., { recursive: true })` 返回首个创建的路径。
 
 ### 递归复制 (cp / cpSync)
 
@@ -243,7 +345,7 @@ const text = fs.readFileSync(uri, 'utf8');
 - **清理**: `fs.unlink`, `fs.rm`。
 - **实用工具**: `fs.copyFile`。
 
-**注意**: 目录类操作 (`mkdir`, `readdir`, `rename`, `chmod`) **不支持** `content://` URI，因为它们代表虚拟资源而非物理文件系统路径。
+**注意**: 普通虚拟资源的目录类操作 (`mkdir`, `rename`, `chmod`) **不支持** `content://` URI。目录列举仅限 `pickDirectory` 返回的 SAF 目录树 URI（支持 `readdir` 和 `stat`）；普通文档类 `content://` URI 不支持列举。
 
 ```typescript
 // 直接读取 content:// URI
@@ -257,7 +359,7 @@ console.log(stats.size);
 
 ### Android / iOS Assets (asset://) 支持
 
-本库支持通过 `asset://` 协议直接访问 Android 的 `assets` 目录或 iOS 的应用资源包（Main Bundle）：
+本库支持通过 `asset://` 协议直接访问 Android 的 `assets` 目录或 iOS 的应用资源目录（`NSBundle.resourcePath`，为空时回退到主 Bundle 根目录）：
 
 - **仅限读取**：由于应用内置包是只读打包的，因此仅支持读取类操作。
 - **路径格式**：使用 `asset://` 后接相对于 assets 或 bundle 根目录的路径。
@@ -403,7 +505,7 @@ console.log(entries);
 
 在 Android 上，`pickFiles` 和 `pickDirectory` 返回 `content://` URI。本库会自动尝试获取持久化 URI 权限（`takePersistableUriPermission`），确保应用在系统重启后仍可访问该路径。
 
-- **全面兼容**：Node.js 兼容 API 支持直接使用 `content://` URI 进行读、写及目录列举。
+- **全面兼容**：Node.js 兼容 API 支持直接使用 `content://` URI 进行读、写及 SAF 目录树列举（`readdir` / `stat`）。
 - **SAF 目录树支持**：对于 `pickDirectory` 返回的目录树 URI，支持使用 `readdir` 和 `stat` 进行深度遍历。
 
 ---
@@ -459,8 +561,9 @@ await RNFS.unlink(`${RNFS.DocumentDirectoryPath}/test.txt`);
 
 在 Expo Web 或基于 Webpack / Metro 构建的 Web 环境中，`react-native-nitro-file-system` 会自动命中 `.web.ts` 降级实现：
 - 模块引入期不会因为缺失 JSI 或 `NitroModules` 而抛错崩溃；
-- `Paths` 提供合法的 Web 安全路径常量（以 `/web/...` 为桩）；
-- 涉及具体物理文件读写的方法在被调用时会以 `[NitroFS] Not supported on web platform` 错误拒绝 Promise 或抛出异常，便于业务代码通过 `try/catch` 或平台判断进行统一处理。
+- `Paths` 提供合法的 Web 安全路径常量（默认空字符串 `''`，磁盘空间属性返回 `0`）；
+- 已有文件读写方法在被调用时会以 `[NitroFS] Not supported on web platform` 错误拒绝 Promise 或抛出异常，便于业务代码通过 `try/catch` 或平台判断进行统一处理；
+- 与原生端保持完整导出对齐（含 `FileHandle`、`openAsBlob`、`glob`、`globSync`、`StatWatcher`、`StatFs`、`FSWatcher`、`FileReadStream`、`FileWriteStream` 及 `promises.constants`、`promises.glob`、`promises.watch`）。
 
 ## 许可证
 

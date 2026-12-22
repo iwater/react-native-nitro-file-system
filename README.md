@@ -4,7 +4,7 @@ A high-performance, Node.js-compatible file system (fs) module for React Native,
 
 [![license](https://img.shields.io/badge/license-ISC-blue.svg)](https://github.com/iwater/rn-http-server/blob/main/LICENSE)
 [![platform](https://img.shields.io/badge/platform-ios%20%7C%20android%20%7C%20macos%20%7C%20web-lightgrey.svg)]()
-[![compatibility](https://img.shields.io/badge/Node.js-100%25%20fs-green.svg)]()
+[![compatibility](https://img.shields.io/badge/Node.js-22%20aligned-green.svg)]()
 [中文文档](./README_zh.md)
 
 ## Features
@@ -13,10 +13,13 @@ A high-performance, Node.js-compatible file system (fs) module for React Native,
 - 📦 **Zero-copy Binary Data**: Efficiently handle large files using `ArrayBuffer` and `NitroBuffer`.
 - 🛠️ **Node.js Compatible API**: Supports `readFile`, `writeFile`, `mkdir`, `stat`, and other standard `fs` methods (Sync & Async).
 - 🏗️ **Streaming Support**: Built-in `ReadStream` and `WriteStream` for efficient data processing.
-- 📂 **Directory & Watcher**: Support for directory iteration and file system change watching.
+- 📂 **Directory & Watcher**: Node.js-style directory iteration (`opendir` / `Dir` async iteration, `Dirent`), `watch` / `FSWatcher`, and polling `watchFile` with `StatWatcher`.
 - 🌐 **URL Path Support**: Native handling for `file://`, `bookmark://` (iOS), `content://` (Android), and `asset://` URIs with `toFileUri` / `normalizePath` helpers.
 - 💾 **Disk Space Queries**: Node.js 18.15+ compatible `statfs` / `statfsSync` with `Paths.availableDiskSpace` and `Paths.totalDiskSpace` getters.
 - ⚡ **Streaming File Hashing**: Fast, memory-efficient `promises.hashFile` and `hashFileSync` (`md5`, `sha1`, `sha256`, `sha512`), computed natively in 64KB chunks on background worker threads without JS heap bloat.
+- 🧩 **FileHandle API**: `fs.promises.open()` returns a full `FileHandle` supporting streaming, `readFile` / `writeFile`, `readLines`, `readableWebStream`, `readv` / `writev`, `stat`, `truncate`, `utimes`, `chmod` / `chown`, `sync` / `datasync`, and `Symbol.asyncDispose`.
+- 🔎 **Glob & Blob Helpers**: Built-in `fs.glob` / `fs.globSync` pattern matching and `fs.openAsBlob` for creating Web `Blob` objects from files or bundled assets.
+- 🧯 **Node.js Error Shape**: Native failures are normalized to Node-style errors (`code`, `errno`, `syscall`, `path`, `dest`) with Node 22-compatible argument validation.
 - 🔄 **`react-native-fs` Compatibility Layer**: Drop-in subpath `react-native-nitro-file-system/rnfs-compat` for seamless migration and 3rd-party library compatibility.
 - 🌍 **Web Platform Graceful Fallback**: Bundled `.web.ts` stubs prevent bundle crashes in Expo Web and Metro Web environments.
 - 🔓 **Native Picker**: Built-in cross-platform file and directory picker with persistent access support.
@@ -47,18 +50,21 @@ yarn add react-native-nitro-file-system react-native-nitro-modules react-native-
 
 | Category | Status | Supported Methods |
 | :--- | :--- | :--- |
-| **File I/O** | ✅ 100% | `open`, `read`, `write`, `close`, `readFile`, `writeFile`, `appendFile`, `truncate`, `fsync`, `readv`, `writev` |
+| **File I/O** | ✅ 100% | `open`, `openSync`, `read`, `write`, `close`, `readFile`, `writeFile`, `appendFile`, `truncate`, `ftruncate`, `fsync`, `fdatasync`, `readv`, `writev`, `openAsBlob` |
+| **FileHandle** | ✅ 100% | `fs.promises.open()` → `FileHandle` (`read`, `write`, `readv`, `writev`, `readFile`, `writeFile`, `appendFile`, `readLines`, `readableWebStream`, `stat`, `truncate`, `utimes`, `chmod`, `chown`, `sync`, `datasync`, `createReadStream`, `createWriteStream`, `close`, `Symbol.asyncDispose`) |
 | **Metadata** | ✅ 100% | `stat`, `lstat`, `fstat`, `access`, `utimes`, `futimes`, `lutimes` (including `bigint` support) |
 | **Disk Space**| ✅ 100% | `statfs`, `statfsSync`, `fs.promises.statfs` (including `bigint` support) |
 | **Directories** | ✅ 100% | `mkdir`, `rmdir`, `readdir`, `rm`, `mkdtemp`, `opendir` (`Dir` class), `cp` |
+| **Glob** | ✅ 100% | `glob`, `globSync`, `fs.promises.glob` (async iterator; supports `*`, `**`, `?`, `cwd`, `exclude`, `withFileTypes`) |
 | **Permissions** | ✅ 100% | `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown` |
-| **Links** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath` |
+| **Links** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath` (including `realpath.native` aliases) |
 | **File Hashing**| ✅ 100% | `hashFileSync`, `fs.promises.hashFile` (Streaming & background execution) |
-| **Watching** | ✅ 100% | `watch`, `watchFile`, `unwatchFile` |
-| **Streams** | ✅ 100% | `createReadStream`, `createWriteStream` |
+| **Watching** | ✅ 100% | `watch`, `watchFile` (returns `StatWatcher`), `unwatchFile` |
+| **Streams** | ✅ 100% | `createReadStream`, `createWriteStream` (`ReadStream` / `WriteStream`, aliases `FileReadStream` / `FileWriteStream`) |
 | **Native Picker**| ✅ 100% | `pickFiles`, `pickDirectory` (Persistent permissions & security bookmarks) |
 | **Compat Layer** | ✅ 100% | `react-native-nitro-file-system/rnfs-compat` (`RNFS` full mainstream API) |
-| **Promises** | ✅ 100% | `fs.promises.*` (Full coverage) |
+| **Promises** | ✅ 100% | `fs.promises.*` main API set, including `constants`, `glob`, and `watch` |
+| **Errors** | ✅ Aligned | Node-style errors (`code`, `errno`, `syscall`, `path`, `dest`) and Node 22-compatible validation |
 
 ## Standard Paths (Paths)
 
@@ -182,7 +188,103 @@ const md5 = fs.hashFileSync('/path/to/data.bin', 'md5');
 const assetHash = await fs.promises.hashFile('asset://weights.bin', 'sha512');
 ```
 
-- **Supported Algorithms**: `'md5'` | `'sha1'` | `'sha224'` | `'sha256'` | `'sha384'` | `'sha512'`.
+- **Supported Algorithms**: `'md5'` | `'sha1'` | `'sha256'` | `'sha512'`. (The native layer also accepts dash aliases such as `'sha-256'` and `'sha-512'`, but the TypeScript type only lists the canonical names.)
+
+### FileHandle & Promises `open`
+
+`fs.promises.open()` resolves to a Node.js-compatible `FileHandle`, while `fs.open()` keeps returning a numeric file descriptor for callback/sync style code.
+
+```typescript
+import fs, { FileHandle } from 'react-native-nitro-file-system';
+
+const handle: FileHandle = await fs.promises.open('/path/to/file.txt', 'w+');
+await handle.writeFile('Hello Nitro!');
+await handle.sync();
+
+const text = await handle.readFile({ encoding: 'utf8' });
+const info = await handle.stat();
+console.log(text, info.size);
+
+await handle.close();
+// or use the async disposable form:
+// await handle[Symbol.asyncDispose]();
+```
+
+`FileHandle` supports `read`, `write`, `readv`, `writev`, `readFile`, `writeFile`, `appendFile`, `readLines`, `readableWebStream`, `stat`, `truncate`, `utimes`, `chmod`, `chown`, `sync`, `datasync`, `createReadStream`, `createWriteStream`, `close`, `fd`, and `Symbol.asyncDispose`. Operations on a closed handle reject with an `EBADF` error.
+
+### Glob & Blob Helpers
+
+```typescript
+import fs from 'react-native-nitro-file-system';
+
+// Synchronous glob: returns relative path strings by default
+const sources = fs.globSync('src/**/*.ts', { cwd: fs.Paths.document });
+
+// Return Dirent objects instead of path strings
+const entries = fs.globSync('assets/**/*.png', {
+  cwd: fs.Paths.document,
+  withFileTypes: true,
+});
+
+// Callback style glob
+fs.glob(
+  'config/*.json',
+  { cwd: fs.Paths.document, exclude: (p) => p.includes('/private/') },
+  (err, matches) => {
+    if (err) throw err;
+    console.log(matches);
+  },
+);
+
+// Create a Web Blob from a file or bundled asset
+const blob = await fs.openAsBlob('asset://models/config.bin', {
+  type: 'application/octet-stream',
+});
+```
+
+- **Glob**: Supports `*`, `**`, and `?` patterns plus `cwd`, `exclude`, and `withFileTypes` options. `fs.promises.glob` is not exported yet.
+- **openAsBlob**: Reads the file through `fs.promises.readFile()` and wraps it in the global `Blob` constructor (requires a runtime with `Blob` available).
+
+### Directory Iteration (`Dir` & `Dirent`)
+
+```typescript
+import fs from 'react-native-nitro-file-system';
+
+const dir = await fs.promises.opendir('/path/to/directory');
+try {
+  let entry;
+  while ((entry = await dir.read()) !== null) {
+    console.log(entry.name, entry.parentPath, entry.isFile(), entry.isDirectory());
+  }
+} finally {
+  await dir.close();
+}
+
+// Or let the async iterator close the directory automatically:
+const iterDir = fs.opendirSync('/path/to/directory');
+for await (const entry of iterDir) {
+  console.log(entry.name);
+}
+```
+
+`Dir` exposes `path`, `read` / `readSync`, `close` / `closeSync`, `entries()`, and async iteration (`[Symbol.asyncIterator]` closes the directory automatically when iteration finishes). Calling methods on a closed `Dir` throws `ERR_DIR_CLOSED`. `readdirSync(path, { withFileTypes: true })` returns `Dirent[]` where each entry provides `name`, `parentPath`, `path`, and `isFile()` / `isDirectory()` / `isSymbolicLink()` / `isBlockDevice()` / `isCharacterDevice()` / `isFIFO()` / `isSocket()`.
+
+### Node-style Errors & Validation
+
+Native failures are shaped like Node.js errors:
+
+```typescript
+try {
+  fs.statSync('/missing');
+} catch (err: any) {
+  console.log(err.code);     // 'ENOENT'
+  console.log(err.errno);    // negative errno
+  console.log(err.syscall);  // 'stat'
+  console.log(err.path);     // '/missing'
+}
+```
+
+Two-path operations (`rename`, `link`, `symlink`, `copyFile`) also attach `err.dest` when applicable. Arguments are validated with Node 22-style behavior, including `EBADF` for invalid file descriptors, `ERR_INVALID_ARG_VALUE` for invalid encodings, `COPYFILE_EXCL` producing `EEXIST`, and `mkdirSync(..., { recursive: true })` returning the first created path.
 
 ### Recursive Copying (cp / cpSync)
 
@@ -243,7 +345,7 @@ The library supports Android `content://` URIs for the following operations:
 - **Cleanup**: `fs.unlink`, `fs.rm`.
 - **Utility**: `fs.copyFile`.
 
-**Note**: Directory operations (`mkdir`, `readdir`, `rename`, `chmod`) are **not supported** for `content://` URIs as they represent virtual content provider resources.
+**Note**: General virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are **not supported** for `content://` URIs. Directory listing is limited to SAF tree URIs returned by `pickDirectory` (`readdir` and `stat` are supported there); plain document `content://` URIs cannot be listed.
 
 ```typescript
 // Read directly from a content:// URI
@@ -287,7 +389,7 @@ if (fs.existsSync('asset://models/default.bin')) {
 - On **Android**, it accesses binary data directly from the APK via `AssetManager` (including `readFile`, `stat`, `access`, `readdir`, `opendir`, `open`/`read`/`readv`/`fstat`/`close`, `createReadStream`, `copyFile`, `cp`, `hashFile`, and `realpath`).
 - Android `file:///android_asset/...` (and `/android_asset/...`) inputs are automatically normalized to `asset://...` by `normalizePath` and the C++ native layer, so UI/media URIs can be passed straight back into `fs` / `fs/promises` / `rnfs-compat`.
 - Use `getBundleAssetUri(relPath)` or `toPlatformAssetUri(uri)` (or `Paths.bundleAssetUri`) when passing bundled asset URIs to UI/media components (`<Image>`, `expo-image`, `WebView`, video players) — on Android they produce `file:///android_asset/...`, while `Paths.bundleUri` keeps `asset://`.
-- On **iOS**, `asset://` automatically maps to the app's `Main Bundle` directory.
+- On **iOS**, `asset://` maps to the app's main bundle resource directory (`NSBundle.resourcePath`, falling back to the main bundle root if empty).
 
 ### iOS Bookmark URI Support
 
@@ -407,7 +509,7 @@ When `requestLongTermAccess: true` is passed to `pickFiles` or when using `pickD
 
 On Android, `pickFiles` and `pickDirectory` return `content://` URIs. The library automatically requests persistable URI permissions when possible, ensuring the app maintains access after reboot.
 
-- **Compatibility**: The Node.js-compatible API handles `content://` URIs for reading, writing, and directory listing.
+- **Compatibility**: The Node.js-compatible API handles `content://` URIs for reading, writing, and SAF tree directory listing (`readdir` / `stat`).
 - **SAF Tree Support**: `readdir` and `stat` are supported for directory tree URIs returned by `pickDirectory`.
 
 ---
@@ -463,8 +565,9 @@ await RNFS.unlink(`${RNFS.DocumentDirectoryPath}/test.txt`);
 
 In Expo Web or Webpack / Metro browser bundles, `react-native-nitro-file-system` resolves to `.web.ts` fallback modules:
 - Prevents runtime crashes caused by missing JSI or `NitroModules` during module initialization.
-- `Paths` constants provide safe default Web fallback paths (e.g., `/web/...`).
-- File I/O operations reject promises or throw clean `[NitroFS] Not supported on web platform` errors for predictable error handling.
+- `Paths` constants provide safe default Web fallback values (empty string `''`, with disk space getters returning `0`).
+- Existing file I/O operations reject promises or throw clean `[NitroFS] Not supported on web platform` errors for predictable error handling.
+- Exports are kept aligned with the native module (including `FileHandle`, `openAsBlob`, `glob`, `globSync`, `StatWatcher`, `StatFs`, `FSWatcher`, `FileReadStream`, `FileWriteStream`, and `promises.constants`, `promises.glob`, `promises.watch`).
 
 ## License
 
