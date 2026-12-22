@@ -459,6 +459,14 @@ pub struct RNStats {
     pub mtime_ms: f64,
     pub ctime_ms: f64,
     pub birthtime_ms: f64,
+    pub atime_sec: i64,
+    pub atime_nsec: i64,
+    pub mtime_sec: i64,
+    pub mtime_nsec: i64,
+    pub ctime_sec: i64,
+    pub ctime_nsec: i64,
+    pub birthtime_sec: i64,
+    pub birthtime_nsec: i64,
 }
 
 fn time_to_ms(t: i64, n: i64) -> f64 {
@@ -477,24 +485,41 @@ fn fill_stats(meta: std::fs::Metadata, out: *mut RNStats) {
         (*out).size = meta.size();
         (*out).blksize = meta.blksize();
         (*out).blocks = meta.blocks();
-        
-        (*out).atime_ms = time_to_ms(meta.atime(), meta.atime_nsec());
-        (*out).mtime_ms = time_to_ms(meta.mtime(), meta.mtime_nsec());
-        (*out).ctime_ms = time_to_ms(meta.ctime(), meta.ctime_nsec());
-        // birthtime is not always available in MetadataExt trait standardly across all unixes via simple accessor 
-        // in same way, but on macos/ios it might be. 
-        // For portability/simplicity we map birthtime to ctime or 0 if not easily accessible via basic Ext
-        // Actually MetadataExt doesn't typically provide birthtime directly cross-platform in std.
-        // But basic Metadata does have created().
-        
+
+        let atime_sec = meta.atime();
+        let atime_nsec = meta.atime_nsec();
+        let mtime_sec = meta.mtime();
+        let mtime_nsec = meta.mtime_nsec();
+        let ctime_sec = meta.ctime();
+        let ctime_nsec = meta.ctime_nsec();
+
+        (*out).atime_sec = atime_sec;
+        (*out).atime_nsec = atime_nsec;
+        (*out).mtime_sec = mtime_sec;
+        (*out).mtime_nsec = mtime_nsec;
+        (*out).ctime_sec = ctime_sec;
+        (*out).ctime_nsec = ctime_nsec;
+
+        (*out).atime_ms = time_to_ms(atime_sec, atime_nsec);
+        (*out).mtime_ms = time_to_ms(mtime_sec, mtime_nsec);
+        (*out).ctime_ms = time_to_ms(ctime_sec, ctime_nsec);
+
         if let Ok(created) = meta.created() {
             if let Ok(duration) = created.duration_since(UNIX_EPOCH) {
-                (*out).birthtime_ms = duration.as_millis() as f64;
+                let bsec = duration.as_secs() as i64;
+                let bnsec = duration.subsec_nanos() as i64;
+                (*out).birthtime_sec = bsec;
+                (*out).birthtime_nsec = bnsec;
+                (*out).birthtime_ms = time_to_ms(bsec, bnsec);
             } else {
-                 (*out).birthtime_ms = 0.0;
+                (*out).birthtime_sec = 0;
+                (*out).birthtime_nsec = 0;
+                (*out).birthtime_ms = 0.0;
             }
         } else {
-             (*out).birthtime_ms = 0.0;
+            (*out).birthtime_sec = 0;
+            (*out).birthtime_nsec = 0;
+            (*out).birthtime_ms = 0.0;
         }
     }
 }

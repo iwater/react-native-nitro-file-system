@@ -304,7 +304,15 @@ Stats toStats(const RNStats &s) {
                static_cast<double>(s.uid), static_cast<double>(s.gid),
                static_cast<double>(s.rdev), static_cast<double>(s.size),
                static_cast<double>(s.blksize), static_cast<double>(s.blocks),
-               s.atime_ms, s.mtime_ms, s.ctime_ms, s.birthtime_ms);
+               s.atime_ms, s.mtime_ms, s.ctime_ms, s.birthtime_ms,
+               static_cast<double>(s.atime_sec),
+               static_cast<double>(s.atime_nsec),
+               static_cast<double>(s.mtime_sec),
+               static_cast<double>(s.mtime_nsec),
+               static_cast<double>(s.ctime_sec),
+               static_cast<double>(s.ctime_nsec),
+               static_cast<double>(s.birthtime_sec),
+               static_cast<double>(s.birthtime_nsec));
 }
 
 double HybridFileSystem::open(const std::string &rawPath, double flags,

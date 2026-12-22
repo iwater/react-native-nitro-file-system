@@ -51,6 +51,14 @@ typedef struct RNStats {
   double mtime_ms;
   double ctime_ms;
   double birthtime_ms;
+  int64_t atime_sec;
+  int64_t atime_nsec;
+  int64_t mtime_sec;
+  int64_t mtime_nsec;
+  int64_t ctime_sec;
+  int64_t ctime_nsec;
+  int64_t birthtime_sec;
+  int64_t birthtime_nsec;
 } RNStats;
 
 typedef bool (*CpFilterCallback)(void *ctx, const char *src, const char *dest);

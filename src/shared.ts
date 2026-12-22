@@ -337,11 +337,16 @@ export class BigIntStats {
         this.mtimeMs = BigInt(Math.floor(stats.mtimeMs));
         this.ctimeMs = BigInt(Math.floor(stats.ctimeMs));
         this.birthtimeMs = BigInt(Math.floor(stats.birthtimeMs));
-        // Nanoseconds (approximated from ms since native doesn't provide ns directly)
-        this.atimeNs = BigInt(Math.floor(stats.atimeMs)) * 1000000n;
-        this.mtimeNs = BigInt(Math.floor(stats.mtimeMs)) * 1000000n;
-        this.ctimeNs = BigInt(Math.floor(stats.ctimeMs)) * 1000000n;
-        this.birthtimeNs = BigInt(Math.floor(stats.birthtimeMs)) * 1000000n;
+        const toNs = (sec: number | undefined, nsec: number | undefined, msFallback: number): bigint => {
+            if (typeof sec === 'number' && typeof nsec === 'number' && Number.isFinite(sec) && Number.isFinite(nsec)) {
+                return BigInt(Math.trunc(sec)) * 1000000000n + BigInt(Math.trunc(nsec));
+            }
+            return BigInt(Math.floor(msFallback)) * 1000000n;
+        };
+        this.atimeNs = toNs(stats.atimeSec, stats.atimeNsec, stats.atimeMs);
+        this.mtimeNs = toNs(stats.mtimeSec, stats.mtimeNsec, stats.mtimeMs);
+        this.ctimeNs = toNs(stats.ctimeSec, stats.ctimeNsec, stats.ctimeMs);
+        this.birthtimeNs = toNs(stats.birthtimeSec, stats.birthtimeNsec, stats.birthtimeMs);
 
         // ⚠️⚠️ `BigIntStats` 与 `Stats` 的取整规则**不同**，别「统一」（Node 实测）：
         //     Stats.mtime      = new Date(**round**(mtimeMs))

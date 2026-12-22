@@ -39,6 +39,14 @@ export interface Stats {
     mtimeMs: number;
     ctimeMs: number;
     birthtimeMs: number;
+    atimeSec?: number;
+    atimeNsec?: number;
+    mtimeSec?: number;
+    mtimeNsec?: number;
+    ctimeSec?: number;
+    ctimeNsec?: number;
+    birthtimeSec?: number;
+    birthtimeNsec?: number;
 }
 
 export interface PickedDirectory {
