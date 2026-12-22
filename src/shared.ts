@@ -139,6 +139,13 @@ export interface StatOptions {
     bigint?: boolean;
 }
 
+export interface GlobOptions<WithFileTypes extends boolean = false> {
+    cwd?: PathLike;
+    exclude?: ((entry: WithFileTypes extends true ? Dirent : string) => boolean) | readonly string[];
+    withFileTypes?: WithFileTypes;
+    followSymlinks?: boolean;
+}
+
 export class StatFs implements NitroStatFs {
     declare totalBytes: number;
     declare availableBytes: number;

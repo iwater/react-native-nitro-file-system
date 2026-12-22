@@ -3,6 +3,7 @@ import type { Stats as NitroStats, FilePickerOptions, DirectoryPickerOptions, Pi
 import { EventEmitter } from 'events'
 import { Buffer } from 'react-native-nitro-buffer'
 import { FileHandle, bindFileHandleOps } from './FileHandle'
+import { compileGlobMatcher, globToRegex } from './glob'
 import {
     StatFs,
     Stats,
@@ -27,6 +28,7 @@ import type {
     CpOptions,
     RmdirOptions,
     StatOptions,
+    GlobOptions,
 } from './shared'
 
 export {
@@ -52,6 +54,7 @@ export type {
     CpOptions,
     RmdirOptions,
     StatOptions,
+    GlobOptions,
 }
 
 // --- Constants ---
@@ -2301,13 +2304,96 @@ export const promises = {
         });
     },
     glob: async function* (
-        patterns: string | string[],
-        options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }
+        patterns: string | readonly string[],
+        options?: GlobOptions<boolean>
     ): AsyncGenerator<any, void, undefined> {
-        const res = globSync(patterns, options);
-        for (const item of res) {
-            yield item;
+        const { list, cwd, withFileTypes, followSymlinks, matcher, isExcluded } = prepareGlobArgs(patterns, options);
+        if (list.length === 0) return;
+
+        const seen = new Set<string>();
+        const visitedDirs = followSymlinks ? new Set<string>() : null;
+
+        async function* walkAsync(dirPath: string, rel: string, depth: number): AsyncGenerator<any, void, undefined> {
+            if (visitedDirs) {
+                try {
+                    const real = realpathSync(dirPath);
+                    if (visitedDirs.has(real)) return;
+                    visitedDirs.add(real);
+                } catch {
+                    return;
+                }
+            }
+
+            const entries: Dirent[] = [];
+            let usedOpendir = false;
+            let dir: Dir | null = null;
+            try {
+                dir = await promises.opendir(dirPath);
+                usedOpendir = true;
+            } catch (e: any) {
+                if (e instanceof TypeError) {
+                    // Fallback for minimal mocks where native `opendir` is not implemented
+                    try {
+                        const list = await new Promise<Dirent[]>((resolve, reject) => {
+                            setImmediate(() => {
+                                try {
+                                    resolve(readdirSync(dirPath, { withFileTypes: true }) as Dirent[]);
+                                } catch (err) {
+                                    reject(err);
+                                }
+                            });
+                        });
+                        entries.push(...list);
+                    } catch {
+                        return;
+                    }
+                } else {
+                    return;
+                }
+            }
+            if (usedOpendir && dir) {
+                try {
+                    let ent: Dirent | null;
+                    while ((ent = await dir.read()) !== null) {
+                        entries.push(ent);
+                    }
+                } catch {
+                    return;
+                } finally {
+                    try {
+                        await dir.close();
+                    } catch {
+                        // ignore close errors during traversal
+                    }
+                }
+            }
+
+            for (const ent of entries) {
+                const relPath = rel ? `${rel}/${ent.name}` : ent.name;
+                if (isExcluded(ent, relPath)) continue;
+
+                if (matcher.test(relPath) && !seen.has(relPath)) {
+                    seen.add(relPath);
+                    yield withFileTypes ? ent : relPath;
+                }
+
+                if (depth < matcher.maxDepth) {
+                    let isDir = ent.isDirectory();
+                    if (!isDir && followSymlinks && ent.isSymbolicLink()) {
+                        try {
+                            isDir = (statSync(`${dirPath}/${ent.name}`) as Stats).isDirectory();
+                        } catch {
+                            isDir = false;
+                        }
+                    }
+                    if (isDir) {
+                        yield* walkAsync(`${dirPath}/${ent.name}`, relPath, depth + 1);
+                    }
+                }
+            }
         }
+
+        yield* walkAsync(cwd, '', 1);
     },
     watch: async function* (
         filename: PathLike | Buffer,
@@ -2630,55 +2716,96 @@ export async function openAsBlob(path: PathLike, options?: { type?: string }): P
     }
 }
 
-function globToRegex(pattern: string): RegExp {
-    let re = '^';
-    let i = 0;
-    while (i < pattern.length) {
-        const c = pattern[i];
-        if (c === '*') {
-            if (pattern[i + 1] === '*') {
-                if (pattern[i + 2] === '/') {
-                    re += '(?:.*/)?';
-                    i += 3;
-                } else {
-                    re += '.*';
-                    i += 2;
-                }
-            } else {
-                re += '[^/]*';
-                i++;
-            }
-        } else if (c === '?') {
-            re += '[^/]';
-            i++;
-        } else if ('.+^${}()|[]\\'.includes(c)) {
-            re += '\\' + c;
-            i++;
-        } else {
-            re += c;
-            i++;
-        }
+function prepareGlobArgs(
+    patterns: string | readonly string[],
+    options?: GlobOptions<boolean>
+) {
+    if (typeof patterns !== 'string' && !Array.isArray(patterns)) {
+        throw makeNodeError(
+            'ERR_INVALID_ARG_TYPE',
+            `The "patterns" argument must be of type string or an instance of Array. Received ${formatReceivedFs(patterns)}`,
+            TypeError
+        );
     }
-    re += '$';
-    return new RegExp(re);
-}
-
-export function globSync(patterns: string | string[], options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }): any[] {
-    const list = Array.isArray(patterns) ? patterns : [patterns];
-    if (list.length === 0 && !Array.isArray(patterns)) {
-        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "patterns" argument must be of type string. Received ${formatReceivedFs(patterns)}`, TypeError);
-    }
+    const list: string[] = Array.isArray(patterns) ? [...patterns] : [patterns];
     for (const p of list) {
         if (typeof p !== 'string') {
-            throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "patterns" argument must be of type string. Received ${formatReceivedFs(p)}`, TypeError);
+            throw makeNodeError(
+                'ERR_INVALID_ARG_TYPE',
+                `The "patterns" argument must be of type string. Received ${formatReceivedFs(p)}`,
+                TypeError
+            );
         }
     }
-    const cwd = options?.cwd ? normalizePath(options.cwd) : '.';
-    const regexes = list.map(globToRegex);
-    const results: any[] = [];
-    const exclude = options?.exclude;
 
-    function walk(dir: string, rel: string) {
+    if (options !== undefined && (options === null || typeof options !== 'object')) {
+        throw makeNodeError(
+            'ERR_INVALID_ARG_TYPE',
+            `The "options" argument must be of type object. Received ${formatReceivedFs(options)}`,
+            TypeError
+        );
+    }
+
+    const withFileTypes = Boolean(options?.withFileTypes);
+    const followSymlinks = Boolean(options?.followSymlinks);
+    const cwd = options?.cwd ? normalizePath(options.cwd) : '.';
+
+    let isExcluded: (ent: Dirent, relPath: string) => boolean = () => false;
+    const exclude = options?.exclude;
+    if (exclude !== undefined) {
+        if (typeof exclude === 'function') {
+            isExcluded = withFileTypes
+                ? (ent) => Boolean((exclude as (entry: Dirent) => boolean)(ent))
+                : (_ent, relPath) => Boolean((exclude as (entry: string) => boolean)(relPath));
+        } else if (Array.isArray(exclude)) {
+            for (const p of exclude) {
+                if (typeof p !== 'string') {
+                    throw makeNodeError(
+                        'ERR_INVALID_ARG_TYPE',
+                        `The "options.exclude" items must be of type string. Received ${formatReceivedFs(p)}`,
+                        TypeError
+                    );
+                }
+            }
+            if (exclude.length > 0) {
+                const excludeMatcher = compileGlobMatcher(exclude);
+                isExcluded = (_ent, relPath) => excludeMatcher.test(relPath);
+            }
+        } else {
+            throw makeNodeError(
+                'ERR_INVALID_ARG_TYPE',
+                `The "options.exclude" property must be of type function or an instance of Array. Received ${formatReceivedFs(exclude)}`,
+                TypeError
+            );
+        }
+    }
+
+    const matcher = compileGlobMatcher(list);
+    return { list, cwd, withFileTypes, followSymlinks, matcher, isExcluded };
+}
+
+export function globSync(patterns: string | readonly string[], options: GlobOptions<true>): Dirent[];
+export function globSync(patterns: string | readonly string[], options?: GlobOptions<false>): string[];
+export function globSync(patterns: string | readonly string[], options?: GlobOptions<boolean>): string[] | Dirent[];
+export function globSync(patterns: string | readonly string[], options?: GlobOptions<boolean>): any[] {
+    const { list, cwd, withFileTypes, followSymlinks, matcher, isExcluded } = prepareGlobArgs(patterns, options);
+    if (list.length === 0) return [];
+
+    const results: any[] = [];
+    const seen = new Set<string>();
+    const visitedDirs = followSymlinks ? new Set<string>() : null;
+
+    function walk(dir: string, rel: string, depth: number) {
+        if (visitedDirs) {
+            try {
+                const real = realpathSync(dir);
+                if (visitedDirs.has(real)) return;
+                visitedDirs.add(real);
+            } catch {
+                return;
+            }
+        }
+
         let entries: Dirent[];
         try {
             entries = readdirSync(dir, { withFileTypes: true }) as Dirent[];
@@ -2687,21 +2814,37 @@ export function globSync(patterns: string | string[], options?: { cwd?: PathLike
         }
         for (const ent of entries) {
             const relPath = rel ? `${rel}/${ent.name}` : ent.name;
-            if (exclude && exclude(relPath)) continue;
-            if (regexes.some(r => r.test(relPath))) {
-                results.push(options?.withFileTypes ? ent : relPath);
+            if (isExcluded(ent, relPath)) continue;
+
+            if (matcher.test(relPath) && !seen.has(relPath)) {
+                seen.add(relPath);
+                results.push(withFileTypes ? ent : relPath);
             }
-            if (ent.isDirectory()) {
-                walk(`${dir}/${ent.name}`, relPath);
+
+            if (depth < matcher.maxDepth) {
+                let isDir = ent.isDirectory();
+                if (!isDir && followSymlinks && ent.isSymbolicLink()) {
+                    try {
+                        isDir = (statSync(`${dir}/${ent.name}`) as Stats).isDirectory();
+                    } catch {
+                        isDir = false;
+                    }
+                }
+                if (isDir) {
+                    walk(`${dir}/${ent.name}`, relPath, depth + 1);
+                }
             }
         }
     }
 
-    walk(cwd, '');
+    walk(cwd, '', 1);
     return results;
 }
 
-export function glob(patterns: string | string[], optionsOrCb: any, callback?: any): void {
+export function glob(patterns: string | readonly string[], callback: Callback<string[]>): void;
+export function glob(patterns: string | readonly string[], options: GlobOptions<true>, callback: Callback<Dirent[]>): void;
+export function glob(patterns: string | readonly string[], options: GlobOptions<false>, callback: Callback<string[]>): void;
+export function glob(patterns: string | readonly string[], optionsOrCb: any, callback?: any): void {
     let options = optionsOrCb;
     let cb = callback;
     if (typeof optionsOrCb === 'function') {
@@ -2711,7 +2854,7 @@ export function glob(patterns: string | string[], optionsOrCb: any, callback?: a
     try {
         const res = globSync(patterns, options);
         setImmediate(() => cb?.(null, res));
-    } catch (e) {
+    } catch (e: any) {
         setImmediate(() => cb?.(e));
     }
 }

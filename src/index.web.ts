@@ -18,6 +18,7 @@ import type {
     CpOptions,
     RmdirOptions,
     StatOptions,
+    GlobOptions,
 } from './shared';
 import {
     StatFs,
@@ -56,6 +57,7 @@ export type {
     CpOptions,
     RmdirOptions,
     StatOptions,
+    GlobOptions,
 };
 
 export interface ReadStreamOptions extends ReadableOptions {
@@ -431,7 +433,7 @@ export async function openAsBlob(_path: PathLike, _options?: { type?: string }):
     return rejectWeb();
 }
 
-export function globSync(_patterns: string | string[], _options?: { cwd?: PathLike; exclude?: (p: string) => boolean; withFileTypes?: boolean }): any[] {
+export function globSync(_patterns: string | readonly string[], _options?: GlobOptions<boolean>): any[] {
     return throwWebUnsupported();
 }
 
@@ -626,7 +628,7 @@ export const promises = {
     lchown: (_path: PathLike, _uid: number, _gid: number): Promise<void> => rejectWeb(),
     lutimes: (_path: PathLike, _atime: string | number | Date, _mtime: string | number | Date): Promise<void> => rejectWeb(),
     opendir: (_path: PathLike, _options?: any): Promise<Dir> => rejectWeb(),
-    glob: async function* (_patterns: string | string[], _options?: any): AsyncGenerator<any, void, undefined> {
+    glob: async function* (_patterns: string | readonly string[], _options?: GlobOptions<boolean>): AsyncGenerator<any, void, undefined> {
         throwWebUnsupported();
     },
     watch: async function* (_filename: PathLike | Buffer, _options?: any): AsyncGenerator<any, void, undefined> {
