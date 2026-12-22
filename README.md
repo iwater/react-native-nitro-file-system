@@ -55,7 +55,7 @@ yarn add react-native-nitro-file-system react-native-nitro-modules react-native-
 | **Metadata** | ✅ 100% | `stat`, `lstat`, `fstat`, `access`, `utimes`, `futimes`, `lutimes` (including `bigint` support) |
 | **Disk Space**| ✅ 100% | `statfs`, `statfsSync`, `fs.promises.statfs` (including `bigint` support) |
 | **Directories** | ✅ 100% | `mkdir`, `rmdir`, `readdir`, `rm`, `mkdtemp`, `opendir` (`Dir` class), `cp` |
-| **Glob** | ✅ 100% | `glob`, `globSync`, `fs.promises.glob` (async iterator; supports `*`, `**`, `?`, `cwd`, `exclude`, `withFileTypes`) |
+| **Glob** | ✅ Aligned | `glob`, `globSync`, `fs.promises.glob` (streaming async iterator via `opendir`) support `*`, `**`, `?`, `{a,b}`/`{1..5}`, `[abc]`/`[!a-z]`/POSIX character classes, escapes, extglob (`?`, `*`, `+`, `@`, `!`), default dotfile skipping, `cwd`, `exclude` (function or glob `string[]`), `withFileTypes`, `followSymlinks`, deduplication, and `ERR_INVALID_ARG_TYPE` validation |
 | **Permissions** | ✅ 100% | `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown` |
 | **Links** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath` (including `realpath.native` aliases) |
 | **File Hashing**| ✅ 100% | `hashFileSync`, `fs.promises.hashFile` (Streaming & background execution) |
@@ -242,7 +242,7 @@ const blob = await fs.openAsBlob('asset://models/config.bin', {
 });
 ```
 
-- **Glob**: Supports `*`, `**`, and `?` patterns plus `cwd`, `exclude`, and `withFileTypes` options. `fs.promises.glob` is not exported yet.
+- **Glob**: `glob`, `globSync`, and `fs.promises.glob` (streaming async iterator via `opendir`) support `*`, `**`, `?`, brace expansion (`{a,b}`, `{1..5}`, `{a..z}`), character classes (`[abc]`, `[!0-9]`, POSIX classes), escapes, extglobs (`?()`, `*()`, `+()`, `@()`, `!()`), and default dotfile skipping. Options include `cwd`, `exclude` (function or glob `string[]`; receives `Dirent` when `withFileTypes: true`), `withFileTypes`, and `followSymlinks`, with automatic deduplication and exported `GlobOptions` type.
 - **openAsBlob**: Reads the file through `fs.promises.readFile()` and wraps it in the global `Blob` constructor (requires a runtime with `Blob` available).
 
 ### Directory Iteration (`Dir` & `Dirent`)

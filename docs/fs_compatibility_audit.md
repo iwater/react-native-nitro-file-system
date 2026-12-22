@@ -2,17 +2,17 @@
 
 This document tracks the compatibility of `react-native-nitro-file-system` with the standard Node.js `fs` API (target: Node.js 22 semantics).
 
-> Last updated: 2026-12-22. Source baseline: commits through `978333d` (`FileHandle`, `openAsBlob`, `glob`, `promises.constants`/`glob`/`watch`, `cp` `mode`/`filter`/`excludePatterns`, web fallback parity, `Dir` / `Dirent` / `StatFs` / `StatWatcher` / `FSWatcher` alignment, and Node-style errors).
+> Last updated: 2026-12-22. Source baseline: commits through `68e5e6f` plus the `src/glob.ts` Node.js 22 glob alignment (`FileHandle`, `openAsBlob`, full `glob` matcher + `promises.constants`/`glob`/`watch`, `cp` `mode`/`filter`/`excludePatterns`, web fallback parity, `Dir` / `Dirent` / `StatFs` / `StatWatcher` / `FSWatcher` alignment, and Node-style errors).
 
 ## Summary
 
-*   **Overall Status**: Core Node.js `fs` API implemented with Node-shaped errors and validation; a few newer Node 22 additions remain partial or missing.
+*   **Overall Status**: Core Node.js `fs` API implemented with Node-shaped errors and validation; remaining caveats are listed below.
 *   **Core I/O**: Implemented (`open`, `read`, `write`, `close`, `fsync`, `fdatasync`, `truncate`, `ftruncate`, `readv`, `writev`, `openAsBlob`)
 *   **FileHandle**: Implemented (`fs.promises.open()` returns `FileHandle`; `fs.open()` still returns a numeric fd)
 *   **Metadata**: Implemented (`stat`, `lstat`, `fstat`, `access`, `utimes`, `futimes`, `lutimes`) - includes `bigint` option
 *   **Disk Space**: Implemented (`statfs`, `statfsSync`, `fs.promises.statfs`) - includes `bigint` option and computed byte fields
 *   **Directories**: Implemented (`mkdir`, `rmdir`, `readdir`, `rm`, `mkdtemp`, `opendir`, `cp`) - `Dir` / `Dirent` aligned
-*   **Glob**: Implemented (`glob`, `globSync`, `fs.promises.glob` support `*`, `**`, `?`, `cwd`, `exclude`, `withFileTypes`)
+*   **Glob**: Implemented (`glob`, `globSync`, `fs.promises.glob` support `*`, `**`, `?`, `{a,b}` / `{1..5}` / `{a..z}` brace expansion, `[abc]` / `[!a-z]` / POSIX character classes, escapes, extglobs `?()`, `*()`, `+()`, `@()`, `!()`, default dotfile skipping, deduplication, `cwd`, `exclude` (function or glob `string[]`), `withFileTypes`, `followSymlinks`; `promises.glob` streams via `opendir`)
 *   **Permissions**: Implemented (`chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown`)
 *   **Links**: Implemented (`link`, `symlink`, `readlink`, `realpath`, plus `realpath.native` aliases)
 *   **File Hashing**: Implemented extension (`hashFileSync`, `fs.promises.hashFile`) - algorithms: `md5`, `sha1`, `sha256`, `sha512` only
@@ -23,10 +23,9 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 
 ### Known Gaps / Caveats
 
-*   `glob` / `globSync` / `promises.glob` implement a subset of Node's glob syntax: `*`, `**`, `?` (no brace expansion, globstar edge cases, extglob, `stat`, or `unique` options). Options supported: `cwd`, `exclude`, `withFileTypes`.
 *   `hashFile` / `hashFileSync` support only `md5`, `sha1`, `sha256`, `sha512` (the native parser also accepts dash aliases such as `sha-256` / `sha-512`). `sha224` and `sha384` are not supported.
 *   `BigIntStats` exposes `atimeNs` / `mtimeNs` / `ctimeNs` / `birthtimeNs` derived from millisecond timestamps (`ms * 1_000_000n`), not true nanosecond precision.
-*   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`); `promises.open` still resolves to a rejecting stub rather than a live `FileHandle`.
+*   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`); `promises.open` is typed as `Promise<number>` in the web fallback and rejects with the standard web-unsupported error instead of resolving to a `FileHandle`.
 *   Android `content://`: general virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are unsupported; directory listing (`readdir`) and `stat` are only available for SAF tree URIs returned by `pickDirectory`.
 
 ## API Compatibility Matrix
@@ -81,8 +80,8 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 | `fs.rm(path[, options], callback)` / `rmSync` | ✅ Implemented | Supports `{ recursive, force }`; other options are accepted/ignored. |
 | `fs.mkdtemp` / `mkdtempSync` | ✅ Implemented | |
 | `fs.opendir` / `opendirSync` | ✅ Implemented | Returns `Dir`; ENOENT formatted like Node. |
-| `fs.cp` / `cpSync` | ✅ Implemented | `recursive`, `force`, `dereference`, `errorOnExist`, `preserveTimestamps`; `filter` / `mode` unsupported. |
-| `fs.glob` / `globSync` | ⚠️ Partial | `*`, `**`, `?`, `cwd`, `exclude`, `withFileTypes`; no `fs.promises.glob`. |
+| `fs.cp` / `cpSync` | ✅ Implemented | `recursive`, `force`, `dereference`, `errorOnExist`, `preserveTimestamps`, `filter` (sync callback in `cpSync`, async callback in `cp` / `promises.cp`), `mode` (`COPYFILE_EXCL` / `COPYFILE_FICLONE` / `COPYFILE_FICLONE_FORCE`); native extension `excludePatterns`. |
+| `fs.glob` / `globSync` / `fs.promises.glob` | ✅ Implemented | Supports `*`, `**`, `?`, `{a,b}` / `{1..5}` / `{a..z}`, `[abc]` / `[!a-z]` / POSIX character classes, escapes, extglobs (`?()`, `*()`, `+()`, `@()`, `!()`), dotfile skipping by default, deduplication; options `cwd`, `exclude` (function or glob `string[]`), `withFileTypes`, `followSymlinks`; `promises.glob` streams via `opendir`; `GlobOptions` type exported. |
 | **Metadata** | | |
 | `fs.stat` / `statSync` | ✅ Implemented | `{ bigint: true }` returns `BigIntStats`. |
 | `fs.lstat` / `lstatSync` | ✅ Implemented | Includes `bigint` option. |
@@ -129,7 +128,7 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 | `fs.promises.truncate` / `ftruncate` / `fsync` | ✅ Implemented | |
 | `fs.promises.read` / `write` / `close` | ✅ Implemented | fd-based helpers in addition to `FileHandle`. |
 | `fs.promises.constants` | ✅ Implemented | Re-exports top-level `fs.constants`. |
-| `fs.promises.glob` | ✅ Implemented | Returns an `AsyncGenerator` yielding matching paths / `Dirent`s. |
+| `fs.promises.glob` | ✅ Implemented | Streaming `AsyncGenerator` backed by `opendir`; supports paths or `Dirent`s. |
 | `fs.promises.watch` | ✅ Implemented | Returns an `AsyncGenerator` with `AbortSignal` support. |
 | **Errors & Validation** | | |
 | Error fields | ✅ Implemented | Native failures expose `{ code, errno, syscall, path, dest? }` with Node/uv-style messages. |

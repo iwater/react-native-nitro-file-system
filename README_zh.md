@@ -55,7 +55,7 @@ yarn add react-native-nitro-file-system react-native-nitro-modules react-native-
 | **元数据** | ✅ 100% | `stat`, `lstat`, `fstat`, `access`, `utimes`, `futimes`, `lutimes` (支持 `bigint`) |
 | **磁盘与空间** | ✅ 100% | `statfs`, `statfsSync`, `fs.promises.statfs` (支持 `bigint`) |
 | **目录操作** | ✅ 100% | `mkdir`, `rmdir`, `readdir`, `rm`, `mkdtemp`, `opendir` (`Dir` 类), `cp` |
-| **Glob 匹配** | ✅ 100% | `glob`, `globSync`, `fs.promises.glob`（返回异步迭代器，支持 `*`, `**`, `?` 及 `cwd`, `exclude`, `withFileTypes`） |
+| **Glob 匹配** | ✅ 已对齐 | `glob`, `globSync`, `fs.promises.glob`（基于 `opendir` 流式异步迭代）支持 `*`, `**`, `?`, `{a,b}`/`{1..5}`, `[abc]`/`[!a-z]`/POSIX 字符类, 转义符, extglob (`?`, `*`, `+`, `@`, `!`), dotfile 默认忽略, `cwd`, `exclude`（函数或 glob `string[]`）, `withFileTypes`, `followSymlinks`, 结果去重及 `ERR_INVALID_ARG_TYPE` 校验 |
 | **权限管理** | ✅ 100% | `chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown` |
 | **链接** | ✅ 100% | `link`, `symlink`, `readlink`, `realpath`（含 `realpath.native` 别名） |
 | **文件哈希** | ✅ 100% | `hashFileSync`, `fs.promises.hashFile` (流式无阻塞) |
@@ -242,7 +242,7 @@ const blob = await fs.openAsBlob('asset://models/config.bin', {
 });
 ```
 
-- **Glob**：支持 `*`、`**`、`?` 模式以及 `cwd`、`exclude`、`withFileTypes` 选项；`fs.promises.glob` 暂未导出。
+- **Glob**：`glob`、`globSync` 和 `fs.promises.glob`（基于 `opendir` 的异步迭代器）支持 `*`、`**`、`?`、花括号展开（`{a,b}`、`{1..5}`、`{a..z}`）、字符类（`[abc]`、`[!0-9]`、POSIX 类别）、转义符、extglob（`?()`、`*()`、`+()`、`@()`、`!()`）以及 dotfile 默认忽略规则；选项支持 `cwd`、`exclude`（函数或 `string[]` glob 数组；`withFileTypes: true` 时函数接收 `Dirent`）、`withFileTypes`、`followSymlinks`，多模式结果自动去重并导出 `GlobOptions` 类型。
 - **openAsBlob**：通过 `fs.promises.readFile()` 读取内容并包装为全局 `Blob`（运行环境需提供 `Blob` 构造函数）。
 
 ### 目录迭代 (`Dir` 与 `Dirent`)
