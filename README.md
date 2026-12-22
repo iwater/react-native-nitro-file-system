@@ -16,7 +16,7 @@ A high-performance, Node.js-compatible file system (fs) module for React Native,
 - 📂 **Directory & Watcher**: Node.js-style directory iteration (`opendir` / `Dir` async iteration, `Dirent`), `watch` / `FSWatcher`, and polling `watchFile` with `StatWatcher`.
 - 🌐 **URL Path Support**: Native handling for `file://`, `bookmark://` (iOS), `content://` (Android), and `asset://` URIs with `toFileUri` / `normalizePath` helpers.
 - 💾 **Disk Space Queries**: Node.js 18.15+ compatible `statfs` / `statfsSync` with `Paths.availableDiskSpace` and `Paths.totalDiskSpace` getters.
-- ⚡ **Streaming File Hashing**: Fast, memory-efficient `promises.hashFile` and `hashFileSync` (`md5`, `sha1`, `sha256`, `sha512`), computed natively in 64KB chunks on background worker threads without JS heap bloat.
+- ⚡ **Streaming File Hashing**: Fast, memory-efficient `promises.hashFile` and `hashFileSync` (`md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`), computed natively in 64KB chunks on background worker threads without JS heap bloat.
 - 🧩 **FileHandle API**: `fs.promises.open()` returns a full `FileHandle` supporting streaming, `readFile` / `writeFile`, `readLines`, `readableWebStream`, `readv` / `writev`, `stat`, `truncate`, `utimes`, `chmod` / `chown`, `sync` / `datasync`, and `Symbol.asyncDispose`.
 - 🔎 **Glob & Blob Helpers**: Built-in `fs.glob` / `fs.globSync` pattern matching and `fs.openAsBlob` for creating Web `Blob` objects from files or bundled assets.
 - 🧯 **Node.js Error Shape**: Native failures are normalized to Node-style errors (`code`, `errno`, `syscall`, `path`, `dest`) with Node 22-compatible argument validation.
@@ -188,7 +188,7 @@ const md5 = fs.hashFileSync('/path/to/data.bin', 'md5');
 const assetHash = await fs.promises.hashFile('asset://weights.bin', 'sha512');
 ```
 
-- **Supported Algorithms**: `'md5'` | `'sha1'` | `'sha256'` | `'sha512'`. (The native layer also accepts dash aliases such as `'sha-256'` and `'sha-512'`, but the TypeScript type only lists the canonical names.)
+- **Supported Algorithms**: `'md5'` | `'sha1'` | `'sha224'` | `'sha256'` | `'sha384'` | `'sha512'`. (The native layer also accepts dash aliases such as `'sha-224'`, `'sha-256'`, `'sha-384'`, and `'sha-512'`, but the TypeScript type only lists the canonical names.)
 
 ### FileHandle & Promises `open`
 

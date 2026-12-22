@@ -16,7 +16,7 @@
 - 📂 **目录与监听**：支持 Node.js 风格目录迭代（`opendir` / `Dir` 异步迭代、`Dirent`）、`watch` / `FSWatcher`，以及轮询式 `watchFile`（返回 `StatWatcher`）。
 - 🌐 **URL 路径协议支持**：支持 `file://`、`bookmark://` (iOS)、`content://` (Android) 和 `asset://` URI，并提供 `toFileUri` / `normalizePath` 辅助。
 - 💾 **磁盘空间查询**：提供与 Node.js 18.15+ 一致的 `statfs` / `statfsSync`，以及 `Paths.availableDiskSpace` / `Paths.totalDiskSpace` 属性。
-- ⚡ **流式文件哈希**：支持 `promises.hashFile` 与 `hashFileSync`（`md5`, `sha1`, `sha256`, `sha512`），底层后台流式分块计算，不占用 JS 堆内存。
+- ⚡ **流式文件哈希**：支持 `promises.hashFile` 与 `hashFileSync`（`md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`），底层后台流式分块计算，不占用 JS 堆内存。
 - 🧩 **FileHandle API**：`fs.promises.open()` 返回完整的 `FileHandle`，支持流式读写、`readFile` / `writeFile`、`readLines`、`readableWebStream`、`readv` / `writev`、`stat`、`truncate`、`utimes`、`chmod` / `chown`、`sync` / `datasync` 及 `Symbol.asyncDispose`。
 - 🔎 **Glob 与 Blob 辅助**：内置 `fs.glob` / `fs.globSync` 模式匹配，以及 `fs.openAsBlob` 用于将文件或内置资源包装为 Web `Blob`。
 - 🧯 **Node.js 风格错误**：原生错误统一转换为 Node 风格错误对象（`code`、`errno`、`syscall`、`path`、`dest`），并按 Node 22 行为进行参数校验。
@@ -188,7 +188,7 @@ const md5 = fs.hashFileSync('/path/to/data.bin', 'md5');
 const assetHash = await fs.promises.hashFile('asset://weights.bin', 'sha512');
 ```
 
-- **支持算法**：`'md5'` | `'sha1'` | `'sha256'` | `'sha512'`。（原生层同时兼容 `'sha-256'`、`'sha-512'` 等带连字符别名，但 TypeScript 类型仅列出规范名称。）
+- **支持算法**：`'md5'` | `'sha1'` | `'sha224'` | `'sha256'` | `'sha384'` | `'sha512'`。（原生层同时兼容 `'sha-224'`、`'sha-256'`、`'sha-384'`、`'sha-512'` 等带连字符别名，但 TypeScript 类型仅列出规范名称。）
 
 ### FileHandle 与 Promises `open`
 

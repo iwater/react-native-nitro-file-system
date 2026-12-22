@@ -15,7 +15,7 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 *   **Glob**: Implemented (`glob`, `globSync`, `fs.promises.glob` support `*`, `**`, `?`, `{a,b}` / `{1..5}` / `{a..z}` brace expansion, `[abc]` / `[!a-z]` / POSIX character classes, escapes, extglobs `?()`, `*()`, `+()`, `@()`, `!()`, default dotfile skipping, deduplication, `cwd`, `exclude` (function or glob `string[]`), `withFileTypes`, `followSymlinks`; `promises.glob` streams via `opendir`)
 *   **Permissions**: Implemented (`chmod`, `fchmod`, `lchmod`, `chown`, `fchown`, `lchown`)
 *   **Links**: Implemented (`link`, `symlink`, `readlink`, `realpath`, plus `realpath.native` aliases)
-*   **File Hashing**: Implemented extension (`hashFileSync`, `fs.promises.hashFile`) - algorithms: `md5`, `sha1`, `sha256`, `sha512` only
+*   **File Hashing**: Implemented extension (`hashFileSync`, `fs.promises.hashFile`) - algorithms: `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`
 *   **Streams**: Implemented (`createReadStream`, `createWriteStream`, `ReadStream`, `WriteStream`; aliases `FileReadStream`, `FileWriteStream`)
 *   **Watching**: Implemented (`watch`, `watchFile` returning `StatWatcher`, `unwatchFile`)
 *   **Promises API**: Implemented (`fs.promises.*` main set including `constants`, `glob`, `watch`)
@@ -23,9 +23,8 @@ This document tracks the compatibility of `react-native-nitro-file-system` with 
 
 ### Known Gaps / Caveats
 
-*   `hashFile` / `hashFileSync` support only `md5`, `sha1`, `sha256`, `sha512` (the native parser also accepts dash aliases such as `sha-256` / `sha-512`). `sha224` and `sha384` are not supported.
 *   `BigIntStats` exposes `atimeNs` / `mtimeNs` / `ctimeNs` / `birthtimeNs` derived from millisecond timestamps (`ms * 1_000_000n`), not true nanosecond precision.
-*   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`); `promises.open` is typed as `Promise<number>` in the web fallback and rejects with the standard web-unsupported error instead of resolving to a `FileHandle`.
+*   Web fallback (`index.web.ts`) matches native export keys (`named`, `default`, and `promises`) and `promises.open` return type (`Promise<FileHandle>`), though it remains a rejecting stub on web.
 *   Android `content://`: general virtual-resource directory operations (`mkdir`, `rename`, `chmod`) are unsupported; directory listing (`readdir`) and `stat` are only available for SAF tree URIs returned by `pickDirectory`.
 
 ## API Compatibility Matrix
