@@ -589,7 +589,7 @@ const promisesStatfs = ((_path?: PathLike, _options?: StatOptions): Promise<Stat
 
 export const promises = {
     constants,
-    open: (_path: PathLike, _flags?: string | number, _mode?: number): Promise<number> => rejectWeb(),
+    open: (_path: PathLike, _flags?: string | number, _mode?: number): Promise<FileHandle> => rejectWeb(),
     read: (_fd: number, _buffer: Buffer | Uint8Array, _offset: number, _length: number, _position: number | null): Promise<number> => rejectWeb(),
     close: (_fd: number): Promise<void> => rejectWeb(),
     readFile: (_path: PathLike, _options?: { encoding?: string; flag?: string } | string): Promise<string | Buffer> => rejectWeb(),

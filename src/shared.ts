@@ -2,7 +2,7 @@ import type { Buffer } from 'react-native-nitro-buffer';
 import type { Stats as NitroStats, StatFs as NitroStatFs } from './specs/HybridFileSystem.nitro';
 
 export type PathLike = string | URL;
-export type HashAlgorithm = 'md5' | 'sha1' | 'sha256' | 'sha512';
+export type HashAlgorithm = 'md5' | 'sha1' | 'sha224' | 'sha256' | 'sha384' | 'sha512';
 
 export interface DiskSpaceInfo {
     totalBytes: number;

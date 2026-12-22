@@ -20,7 +20,7 @@ namespace fs {
 
 class StreamingHasher {
 public:
-  enum class Algorithm { MD5, SHA1, SHA256, SHA512 };
+  enum class Algorithm { MD5, SHA1, SHA224, SHA256, SHA384, SHA512 };
 
   static bool parseAlgorithm(const std::string &name, Algorithm &out) {
     std::string lower;
@@ -36,8 +36,16 @@ public:
       out = Algorithm::SHA1;
       return true;
     }
+    if (lower == "sha224" || lower == "sha-224") {
+      out = Algorithm::SHA224;
+      return true;
+    }
     if (lower == "sha256" || lower == "sha-256") {
       out = Algorithm::SHA256;
+      return true;
+    }
+    if (lower == "sha384" || lower == "sha-384") {
+      out = Algorithm::SHA384;
       return true;
     }
     if (lower == "sha512" || lower == "sha-512") {
@@ -73,8 +81,14 @@ public:
     case Algorithm::SHA1:
       CC_SHA1_Update(&sha1Ctx_, data, static_cast<CC_LONG>(len));
       break;
+    case Algorithm::SHA224:
+      CC_SHA224_Update(&sha224Ctx_, data, static_cast<CC_LONG>(len));
+      break;
     case Algorithm::SHA256:
       CC_SHA256_Update(&sha256Ctx_, data, static_cast<CC_LONG>(len));
+      break;
+    case Algorithm::SHA384:
+      CC_SHA384_Update(&sha384Ctx_, data, static_cast<CC_LONG>(len));
       break;
     case Algorithm::SHA512:
       CC_SHA512_Update(&sha512Ctx_, data, static_cast<CC_LONG>(len));
@@ -88,9 +102,11 @@ public:
     case Algorithm::SHA1:
       sha1Update(data, len);
       break;
+    case Algorithm::SHA224:
     case Algorithm::SHA256:
       sha256Update(data, len);
       break;
+    case Algorithm::SHA384:
     case Algorithm::SHA512:
       sha512Update(data, len);
       break;
@@ -115,9 +131,19 @@ public:
       CC_SHA1_Final(digest.data(), &sha1Ctx_);
       break;
     }
+    case Algorithm::SHA224: {
+      digest.resize(CC_SHA224_DIGEST_LENGTH);
+      CC_SHA224_Final(digest.data(), &sha224Ctx_);
+      break;
+    }
     case Algorithm::SHA256: {
       digest.resize(CC_SHA256_DIGEST_LENGTH);
       CC_SHA256_Final(digest.data(), &sha256Ctx_);
+      break;
+    }
+    case Algorithm::SHA384: {
+      digest.resize(CC_SHA384_DIGEST_LENGTH);
+      CC_SHA384_Final(digest.data(), &sha384Ctx_);
       break;
     }
     case Algorithm::SHA512: {
@@ -134,11 +160,17 @@ public:
     case Algorithm::SHA1:
       digest = sha1Final();
       break;
+    case Algorithm::SHA224:
+      digest = sha256Final(28);
+      break;
     case Algorithm::SHA256:
-      digest = sha256Final();
+      digest = sha256Final(32);
+      break;
+    case Algorithm::SHA384:
+      digest = sha512Final(48);
       break;
     case Algorithm::SHA512:
-      digest = sha512Final();
+      digest = sha512Final(64);
       break;
     }
 #endif
@@ -158,7 +190,9 @@ private:
 #ifdef __APPLE__
   CC_MD5_CTX md5Ctx_{};
   CC_SHA1_CTX sha1Ctx_{};
+  CC_SHA256_CTX sha224Ctx_{};
   CC_SHA256_CTX sha256Ctx_{};
+  CC_SHA512_CTX sha384Ctx_{};
   CC_SHA512_CTX sha512Ctx_{};
 
   void init() {
@@ -172,8 +206,14 @@ private:
     case Algorithm::SHA1:
       CC_SHA1_Init(&sha1Ctx_);
       break;
+    case Algorithm::SHA224:
+      CC_SHA224_Init(&sha224Ctx_);
+      break;
     case Algorithm::SHA256:
       CC_SHA256_Init(&sha256Ctx_);
+      break;
+    case Algorithm::SHA384:
+      CC_SHA384_Init(&sha384Ctx_);
       break;
     case Algorithm::SHA512:
       CC_SHA512_Init(&sha512Ctx_);
@@ -191,8 +231,14 @@ private:
     case Algorithm::SHA1:
       sha1Init();
       break;
+    case Algorithm::SHA224:
+      sha224Init();
+      break;
     case Algorithm::SHA256:
       sha256Init();
+      break;
+    case Algorithm::SHA384:
+      sha384Init();
       break;
     case Algorithm::SHA512:
       sha512Init();
@@ -441,6 +487,18 @@ private:
   uint64_t sha256Count_ = 0;
   uint8_t sha256Buf_[64]{};
 
+  void sha224Init() {
+    sha256Count_ = 0;
+    sha256State_[0] = 0xc1059ed8u;
+    sha256State_[1] = 0x367cd507u;
+    sha256State_[2] = 0x3070dd17u;
+    sha256State_[3] = 0xf70e5939u;
+    sha256State_[4] = 0xffc00b31u;
+    sha256State_[5] = 0x68581511u;
+    sha256State_[6] = 0x64f98fa7u;
+    sha256State_[7] = 0xbefa4fa4u;
+  }
+
   void sha256Init() {
     sha256Count_ = 0;
     sha256State_[0] = 0x6a09e667u;
@@ -537,7 +595,7 @@ private:
     }
   }
 
-  std::vector<uint8_t> sha256Final() {
+  std::vector<uint8_t> sha256Final(size_t outLen = 32) {
     uint64_t bitLen = sha256Count_ * 8;
     uint8_t pad = 0x80;
     sha256Update(&pad, 1);
@@ -557,6 +615,7 @@ private:
       out[i * 4 + 2] = static_cast<uint8_t>((sha256State_[i] >> 8) & 0xff);
       out[i * 4 + 3] = static_cast<uint8_t>(sha256State_[i] & 0xff);
     }
+    out.resize(outLen);
     return out;
   }
 
@@ -565,6 +624,19 @@ private:
   uint64_t sha512CountLow_ = 0;
   uint64_t sha512CountHigh_ = 0;
   uint8_t sha512Buf_[128]{};
+
+  void sha384Init() {
+    sha512CountLow_ = 0;
+    sha512CountHigh_ = 0;
+    sha512State_[0] = 0xcbbb9d5dc1059ed8ULL;
+    sha512State_[1] = 0x629a292a367cd507ULL;
+    sha512State_[2] = 0x9159015a3070dd17ULL;
+    sha512State_[3] = 0x152fecd8f70e5939ULL;
+    sha512State_[4] = 0x67332667ffc00b31ULL;
+    sha512State_[5] = 0x8eb44a8768581511ULL;
+    sha512State_[6] = 0xdb0c2e0d64f98fa7ULL;
+    sha512State_[7] = 0x47b5481dbefa4fa4ULL;
+  }
 
   void sha512Init() {
     sha512CountLow_ = 0;
@@ -685,7 +757,7 @@ private:
     }
   }
 
-  std::vector<uint8_t> sha512Final() {
+  std::vector<uint8_t> sha512Final(size_t outLen = 64) {
     uint64_t bitLow = sha512CountLow_ << 3;
     uint64_t bitHigh = (sha512CountHigh_ << 3) | (sha512CountLow_ >> 61);
     uint8_t pad = 0x80;
@@ -711,6 +783,7 @@ private:
       out[i * 8 + 6] = static_cast<uint8_t>((sha512State_[i] >> 8) & 0xff);
       out[i * 8 + 7] = static_cast<uint8_t>(sha512State_[i] & 0xff);
     }
+    out.resize(outLen);
     return out;
   }
 #endif
