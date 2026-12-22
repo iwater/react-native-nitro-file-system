@@ -207,8 +207,9 @@ await fs.promises.cp('/path/to/src', '/path/to/dest', { recursive: true });
 | `dereference`| `boolean` | `false` | Dereference symlinks. | ✅ |
 | `errorOnExist`| `boolean` | `false` | Throw error if destination exists and `force` is false. | ✅ |
 | `preserveTimestamps` | `boolean` | `false` | Preserve mtime and atime from source. | ✅ |
-| `filter` | `Function`| `undefined` | Filter function for files/directories. | ❌ |
-| `mode` | `number` | `0` | Modifiers for copy operation. | ❌ |
+| `filter` | `Function` | `undefined` | Filter function `(src, dest) => boolean \| Promise<boolean>`. `cpSync` invokes it synchronously from Rust traversal with directory pruning; `cp` / `promises.cp` traverse asynchronously in JS to support `Promise<boolean>`. When omitted, uses the pure-Rust fast path. | ✅ |
+| `mode` | `number` | `0` | Copy modifiers (`COPYFILE_EXCL` / `COPYFILE_FICLONE` / `COPYFILE_FICLONE_FORCE`), passed directly to Rust (`clonefile(2)` O(1) cloning on Apple APFS). | ✅ |
+| `excludePatterns` | `string[]` | `[]` | **Optional native extension**: glob patterns excluded directly in Rust during traversal (e.g. `['node_modules', '*.log', '**/dist/**']`), pruning matching directories with zero JS callback overhead. | ✅ |
 
 ### URL-style Path Support & URI Helpers
 

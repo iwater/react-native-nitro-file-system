@@ -119,6 +119,14 @@ export interface CpOptions {
     errorOnExist?: boolean;
     dereference?: boolean;
     preserveTimestamps?: boolean;
+    mode?: number;
+    filter?: (src: string, dest: string) => boolean | Promise<boolean>;
+    /**
+     * Native-layer optional extension: glob patterns excluded directly in Rust
+     * during directory traversal (e.g. `['node_modules', '*.log', '**\/dist\/**']`),
+     * avoiding JS callback overhead completely.
+     */
+    excludePatterns?: string[];
 }
 
 export interface RmdirOptions {

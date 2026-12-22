@@ -207,8 +207,9 @@ await fs.promises.cp('/path/to/src', '/path/to/dest', { recursive: true });
 | `dereference`| `boolean` | `false` | 是否解引用符号链接（复制实际文件）。 | ✅ |
 | `errorOnExist`| `boolean` | `false` | 当 `force` 为 false 且目标已存在时抛出错误。 | ✅ |
 | `preserveTimestamps` | `boolean` | `false` | 是否保留源文件的修改时间与访问时间。 | ✅ |
-| `filter` | `Function`| `undefined` | 过滤函数（因性能考虑暂不支持）。 | ❌ |
-| `mode` | `number` | `0` | 复制操作的修饰符。 | ❌ |
+| `filter` | `Function` | `undefined` | 过滤函数 `(src, dest) => boolean \| Promise<boolean>`。`cpSync` 在 Rust 遍历中同步回调并支持目录剪枝（返回 `false` 跳过整个子树）；`cp` / `promises.cp` 在 JS 层异步遍历以支持 `Promise<boolean>`。未传时走纯 Rust 快速路径。 | ✅ |
+| `mode` | `number` | `0` | 复制修饰符（`COPYFILE_EXCL` / `COPYFILE_FICLONE` / `COPYFILE_FICLONE_FORCE`），直接透传至 Rust 层（Apple APFS 支持 `clonefile(2)` O(1) 克隆）。 | ✅ |
+| `excludePatterns` | `string[]` | `[]` | **原生层可选扩展**：在 Rust 遍历中直接匹配的 glob 排除列表（如 `['node_modules', '*.log', '**/dist/**']`），命中目录时直接剪枝且零 JS 回调开销。 | ✅ |
 
 ### URL 路径协议与 URI 辅助函数
 

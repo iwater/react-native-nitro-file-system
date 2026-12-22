@@ -1,4 +1,4 @@
-import { HybridObject, NitroModules } from 'react-native-nitro-modules'
+import { HybridObject, NitroModules, Sync } from 'react-native-nitro-modules'
 import { HybridDirIterator } from './HybridDirIterator.nitro'
 import { HybridFileWatcher } from './HybridFileWatcher.nitro'
 
@@ -109,7 +109,18 @@ export interface HybridFileSystem extends HybridObject<{ ios: 'c++', android: 'c
     unlink(path: string): void;
     rename(oldPath: string, newPath: string): void;
     copyFile(src: string, dest: string, flags: number): void;
-    cp(src: string, dest: string, recursive: boolean, force: boolean, dereference: boolean, errorOnExist: boolean, preserveTimestamps: boolean): void;
+    cp(
+        src: string,
+        dest: string,
+        recursive: boolean,
+        force: boolean,
+        dereference: boolean,
+        errorOnExist: boolean,
+        preserveTimestamps: boolean,
+        mode: number,
+        excludePatterns: string[],
+        filter?: Sync<(src: string, dest: string) => boolean>,
+    ): void;
 
     readFile(path: string): ArrayBuffer;
     writeFile(path: string, buffer: ArrayBuffer): void;

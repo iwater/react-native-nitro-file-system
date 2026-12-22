@@ -939,17 +939,163 @@ export function copyFile(src: PathLike, dest: PathLike, flags: number | Callback
     });
 }
 
-export function cpSync(src: PathLike, dest: PathLike, options?: CpOptions): void {
-    validatePathLike(src, 'src');
-    validatePathLike(dest, 'dest');
-    const normalizedSrc = normalizePath(src);
-    const normalizedDest = normalizePath(dest);
+function normalizeCpOptions(options?: CpOptions) {
     const recursive = options?.recursive || false;
     const force = options?.force !== undefined ? options.force : true;
     const dereference = options?.dereference || false;
     const errorOnExist = options?.errorOnExist || false;
     const preserveTimestamps = options?.preserveTimestamps || false;
-    NitroFileSystem.cp(normalizedSrc, normalizedDest, recursive, force, dereference, errorOnExist, preserveTimestamps);
+    const mode = options?.mode ?? 0;
+    if (typeof mode !== 'number' || !Number.isInteger(mode)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "options.mode" property must be of type number. Received ${formatReceivedFs(mode)}`, TypeError);
+    }
+    const filter = options?.filter;
+    if (filter !== undefined && typeof filter !== 'function') {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "options.filter" property must be of type function. Received ${formatReceivedFs(filter)}`, TypeError);
+    }
+    const excludePatterns = options?.excludePatterns ?? [];
+    if (!Array.isArray(excludePatterns)) {
+        throw makeNodeError('ERR_INVALID_ARG_TYPE', `The "options.excludePatterns" property must be an instance of Array. Received ${formatReceivedFs(excludePatterns)}`, TypeError);
+    }
+    for (const pat of excludePatterns) {
+        if (typeof pat !== 'string') {
+            throw makeNodeError('ERR_INVALID_ARG_TYPE', `Each entry in "options.excludePatterns" must be of type string. Received ${formatReceivedFs(pat)}`, TypeError);
+        }
+    }
+    return { recursive, force, dereference, errorOnExist, preserveTimestamps, mode, excludePatterns, filter };
+}
+
+function matchesCpExclude(relPath: string, patterns: RegExp[], rawPatterns: string[]): boolean {
+    if (patterns.length === 0 || !relPath) return false;
+    const slashIdx = relPath.lastIndexOf('/');
+    const baseName = slashIdx >= 0 ? relPath.slice(slashIdx + 1) : relPath;
+    for (let i = 0; i < patterns.length; i++) {
+        if (patterns[i].test(relPath)) return true;
+        if (!rawPatterns[i].includes('/') && patterns[i].test(baseName)) return true;
+    }
+    return false;
+}
+
+async function cpAsyncWithFilter(
+    src: string,
+    dest: string,
+    opts: ReturnType<typeof normalizeCpOptions>
+): Promise<void> {
+    const { recursive, force, dereference, errorOnExist, preserveTimestamps, mode, excludePatterns, filter } = opts;
+    if (!filter) {
+        NitroFileSystem.cp(src, dest, recursive, force, dereference, errorOnExist, preserveTimestamps, mode, excludePatterns, undefined);
+        return;
+    }
+
+    const excl = (mode & (constants as any).COPYFILE_EXCL) !== 0;
+    const compiledExcludes = excludePatterns.map((p) => globToRegex(p.replace(/\\/g, '/')));
+
+    const srcStat = dereference ? statSync(src) : lstatSync(src);
+    const destExists = existsSync(dest);
+    if (destExists && !force) {
+        if (errorOnExist) {
+            const err = new Error(`EEXIST: file already exists, cp '${src}' -> '${dest}'`) as NodeJS.ErrnoException & { dest?: string };
+            err.errno = -17;
+            err.code = 'EEXIST';
+            err.syscall = 'cp';
+            err.path = src;
+            err.dest = dest;
+            throw err;
+        }
+        return;
+    }
+
+    const applyTimestamps = (target: string, st: Stats | BigIntStats) => {
+        if (!preserveTimestamps) return;
+        try {
+            utimesSync(target, Number(st.atimeMs) / 1000, Number(st.mtimeMs) / 1000);
+        } catch {
+            // Best-effort matching native cp behavior
+        }
+    };
+
+    const copyEntry = async (curSrc: string, curDest: string, relPath: string): Promise<void> => {
+        if (relPath && matchesCpExclude(relPath, compiledExcludes, excludePatterns)) {
+            return;
+        }
+        const allowed = await filter(curSrc, curDest);
+        if (!allowed) {
+            return;
+        }
+
+        const st = dereference ? statSync(curSrc) : lstatSync(curSrc);
+        if (st.isDirectory()) {
+            if (!recursive) {
+                const err = new Error(`EISDIR: illegal operation on a directory, cp '${curSrc}'`) as NodeJS.ErrnoException;
+                err.errno = -21;
+                err.code = 'EISDIR';
+                err.syscall = 'cp';
+                err.path = curSrc;
+                throw err;
+            }
+            mkdirSync(curDest, { recursive: true });
+            const entries = readdirSync(curSrc) as string[];
+            for (const name of entries) {
+                const nextSrc = `${curSrc}/${name}`;
+                const nextDest = `${curDest}/${name}`;
+                const nextRel = relPath ? `${relPath}/${name}` : name;
+                await copyEntry(nextSrc, nextDest, nextRel);
+            }
+            return;
+        }
+
+        const lastSlash = curDest.lastIndexOf('/');
+        if (lastSlash > 0) {
+            mkdirSync(curDest.slice(0, lastSlash), { recursive: true });
+        }
+        const targetExists = existsSync(curDest);
+        if (targetExists && !force) {
+            if (errorOnExist) {
+                const err = new Error(`EEXIST: file already exists, cp '${curSrc}' -> '${curDest}'`) as NodeJS.ErrnoException & { dest?: string };
+                err.errno = -17;
+                err.code = 'EEXIST';
+                err.syscall = 'cp';
+                err.path = curSrc;
+                err.dest = curDest;
+                throw err;
+            }
+            return;
+        }
+        if (excl && targetExists) {
+            const err = new Error(`EEXIST: file already exists, cp '${curSrc}' -> '${curDest}'`) as NodeJS.ErrnoException & { dest?: string };
+            err.errno = -17;
+            err.code = 'EEXIST';
+            err.syscall = 'cp';
+            err.path = curSrc;
+            err.dest = curDest;
+            throw err;
+        }
+        copyFileSync(curSrc, curDest, mode);
+        applyTimestamps(curDest, st);
+    };
+
+    if (srcStat.isDirectory() && !recursive) {
+        const err = new Error(`EISDIR: illegal operation on a directory, cp '${src}'`) as NodeJS.ErrnoException;
+        err.errno = -21;
+        err.code = 'EISDIR';
+        err.syscall = 'cp';
+        err.path = src;
+        throw err;
+    }
+
+    await copyEntry(src, dest, '');
+}
+
+export function cpSync(src: PathLike, dest: PathLike, options?: CpOptions): void {
+    validatePathLike(src, 'src');
+    validatePathLike(dest, 'dest');
+    const normalizedSrc = normalizePath(src);
+    const normalizedDest = normalizePath(dest);
+    const { recursive, force, dereference, errorOnExist, preserveTimestamps, mode, excludePatterns, filter } = normalizeCpOptions(options);
+    const syncFilter = filter
+        ? ((entrySrc: string, entryDest: string): boolean => Boolean(filter(entrySrc, entryDest)))
+        : undefined;
+    NitroFileSystem.cp(normalizedSrc, normalizedDest, recursive, force, dereference, errorOnExist, preserveTimestamps, mode, excludePatterns, syncFilter);
 }
 
 export function cp(src: PathLike, dest: PathLike, options?: CpOptions | Callback, callback?: Callback): void {
@@ -961,13 +1107,11 @@ export function cp(src: PathLike, dest: PathLike, options?: CpOptions | Callback
     validatePathLike(dest, 'dest');
     const normalizedSrc = normalizePath(src);
     const normalizedDest = normalizePath(dest);
+    const opts = normalizeCpOptions(options as CpOptions | undefined);
     setImmediate(() => {
-        try {
-            cpSync(normalizedSrc, normalizedDest, options as CpOptions);
-            callback?.(null);
-        } catch (e: any) {
-            callback?.(e);
-        }
+        cpAsyncWithFilter(normalizedSrc, normalizedDest, opts)
+            .then(() => callback?.(null))
+            .catch((e: any) => callback?.(e));
     });
 }
 

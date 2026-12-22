@@ -1042,9 +1042,34 @@ void HybridFileSystem::copyFile(const std::string &rawSrc, const std::string &ra
   }
 }
 
-void HybridFileSystem::cp(const std::string &rawSrc, const std::string &rawDest,
-                          bool recursive, bool force, bool dereference,
-                          bool errorOnExist, bool preserveTimestamps) {
+namespace {
+struct CpFilterContext {
+  const std::function<bool(const std::string &, const std::string &)> *fn;
+  std::exception_ptr exception;
+};
+
+bool cpFilterTrampoline(void *rawCtx, const char *src, const char *dest) {
+  auto *ctx = static_cast<CpFilterContext *>(rawCtx);
+  if (!ctx || !ctx->fn || ctx->exception) {
+    return false;
+  }
+  try {
+    return (*ctx->fn)(src ? std::string(src) : std::string(),
+                      dest ? std::string(dest) : std::string());
+  } catch (...) {
+    ctx->exception = std::current_exception();
+    return false;
+  }
+}
+} // namespace
+
+void HybridFileSystem::cp(
+    const std::string &rawSrc, const std::string &rawDest, bool recursive,
+    bool force, bool dereference, bool errorOnExist, bool preserveTimestamps,
+    double mode, const std::vector<std::string> &excludePatterns,
+    const std::optional<
+        std::function<bool(const std::string &, const std::string &)>>
+        &filter) {
   std::string src = normalizePath(rawSrc);
   std::string dest = normalizePath(rawDest);
 
@@ -1055,8 +1080,29 @@ void HybridFileSystem::cp(const std::string &rawSrc, const std::string &rawDest,
   }
 #endif
 
-  int result = rn_fs_cp(src.c_str(), dest.c_str(), recursive, force,
-                        dereference, errorOnExist, preserveTimestamps);
+  std::vector<const char *> excludePtrs;
+  excludePtrs.reserve(excludePatterns.size());
+  for (const auto &pat : excludePatterns) {
+    excludePtrs.push_back(pat.c_str());
+  }
+
+  CpFilterContext filterCtx{filter.has_value() ? &filter.value() : nullptr,
+                            nullptr};
+  CpFilterCallback filterCb =
+      filter.has_value() ? &cpFilterTrampoline : nullptr;
+
+  rn_fs_set_errno(0);
+  int result = rn_fs_cp_ex(
+      src.c_str(), dest.c_str(), recursive, force, dereference, errorOnExist,
+      preserveTimestamps, static_cast<int>(mode),
+      excludePtrs.empty() ? nullptr : excludePtrs.data(), excludePtrs.size(),
+      filterCb, filter.has_value() ? &filterCtx : nullptr);
+
+  if (filterCtx.exception) {
+    rn_fs_set_errno(0);
+    std::rethrow_exception(filterCtx.exception);
+  }
+
   if (result != 0) {
     if (result == -2) {
       throw std::runtime_error("Source does not exist: " + src);

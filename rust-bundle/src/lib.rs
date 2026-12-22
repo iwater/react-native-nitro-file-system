@@ -622,17 +622,204 @@ pub unsafe extern "C" fn rn_fs_rename(old_path: *const c_char, new_path: *const 
     }
 }
 
+const COPYFILE_EXCL: c_int = 1;
+const COPYFILE_FICLONE: c_int = 2;
+const COPYFILE_FICLONE_FORCE: c_int = 4;
+
+fn glob_match_bytes(pattern: &[u8], text: &[u8]) -> bool {
+    let mut pi = 0;
+    let mut ti = 0;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0;
+
+    while ti < text.len() {
+        if pi < pattern.len() && pattern[pi] == b'*' {
+            if pi + 1 < pattern.len() && pattern[pi + 1] == b'*' {
+                // `**/` matches zero or more directory segments
+                if pi + 2 < pattern.len() && pattern[pi + 2] == b'/' {
+                    let rest = &pattern[pi + 3..];
+                    if glob_match_bytes(rest, &text[ti..]) {
+                        return true;
+                    }
+                    let mut next = ti;
+                    while next < text.len() {
+                        if text[next] == b'/' && glob_match_bytes(rest, &text[next + 1..]) {
+                            return true;
+                        }
+                        next += 1;
+                    }
+                    return false;
+                }
+                // `**` matches across `/`
+                let rest = &pattern[pi + 2..];
+                if rest.is_empty() {
+                    return true;
+                }
+                for next in ti..=text.len() {
+                    if glob_match_bytes(rest, &text[next..]) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if pi < pattern.len() && (pattern[pi] == b'?' && text[ti] != b'/' || pattern[pi] == text[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if let Some(sp) = star_pi {
+            // Single `*` does not match `/`
+            if text[star_ti] == b'/' {
+                return false;
+            }
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < pattern.len() && pattern[pi] == b'*' {
+        pi += 1;
+    }
+    pi == pattern.len()
+}
+
+fn matches_exclude_patterns(rel_path: &Path, patterns: &[String]) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
+    let rel_str = rel_path.to_string_lossy();
+    let rel_normalized = rel_str.replace('\\', "/");
+    if rel_normalized.is_empty() {
+        return false;
+    }
+    let base_name = rel_path.file_name().map(|n| n.to_string_lossy());
+    for pat in patterns {
+        let p = pat.as_str();
+        if glob_match_bytes(p.as_bytes(), rel_normalized.as_bytes()) {
+            return true;
+        }
+        if !p.contains('/') {
+            if let Some(ref base) = base_name {
+                if glob_match_bytes(p.as_bytes(), base.as_bytes()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn copy_file_with_mode(src: &Path, dest: &Path, mode: c_int) -> std::io::Result<()> {
+    let excl = (mode & COPYFILE_EXCL) != 0;
+    let ficlone_force = (mode & COPYFILE_FICLONE_FORCE) != 0;
+    let ficlone = (mode & COPYFILE_FICLONE) != 0 || ficlone_force;
+
+    if ficlone {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let c_src = CString::new(src.to_string_lossy().as_bytes())
+                .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+            let c_dest = CString::new(dest.to_string_lossy().as_bytes())
+                .map_err(|_| std::io::Error::from_raw_os_error(libc::EINVAL))?;
+
+            if !excl && dest.exists() {
+                let _ = fs::remove_file(dest);
+            }
+            let ret = unsafe { libc::clonefile(c_src.as_ptr(), c_dest.as_ptr(), 0) };
+            if ret == 0 {
+                return Ok(());
+            }
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EEXIST) && excl {
+                return Err(err);
+            }
+            if ficlone_force {
+                return Err(err);
+            }
+            // COPYFILE_FICLONE falls back to normal copy when clonefile is unsupported
+        }
+
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            const FICLONE_IOCTL: libc::c_ulong = 0x40049409;
+            let src_file = File::open(src)?;
+            let mut dest_opts = OpenOptions::new();
+            dest_opts.write(true);
+            if excl {
+                dest_opts.create_new(true);
+            } else {
+                dest_opts.create(true).truncate(true);
+            }
+            let mut dest_file = dest_opts.open(dest)?;
+            let ret = unsafe { libc::ioctl(dest_file.as_raw_fd(), FICLONE_IOCTL as _, src_file.as_raw_fd()) };
+            if ret == 0 {
+                return Ok(());
+            }
+            let err = std::io::Error::last_os_error();
+            if ficlone_force {
+                let _ = fs::remove_file(dest);
+                return Err(err);
+            }
+            let mut src_reader = src_file;
+            std::io::copy(&mut src_reader, &mut dest_file)?;
+            return Ok(());
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android")))]
+        if ficlone_force {
+            return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
+        }
+    }
+
+    if excl {
+        let mut src_file = File::open(src)?;
+        let mut dest_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)?;
+        std::io::copy(&mut src_file, &mut dest_file)?;
+        Ok(())
+    } else {
+        fs::copy(src, dest)?;
+        Ok(())
+    }
+}
+
+pub type CpFilterCallback = Option<unsafe extern "C" fn(ctx: *mut c_void, src: *const c_char, dest: *const c_char) -> bool>;
+
 #[no_mangle]
-pub unsafe extern "C" fn rn_fs_copy_file(src: *const c_char, dest: *const c_char, _flags: c_int) -> c_int {
+pub unsafe extern "C" fn rn_fs_copy_file(src: *const c_char, dest: *const c_char, flags: c_int) -> c_int {
     let src_c_str = unsafe { CStr::from_ptr(src) };
     let dest_c_str = unsafe { CStr::from_ptr(dest) };
     let src_str = match src_c_str.to_str() { Ok(s) => s, Err(_) => return fail_input() };
     let dest_str = match dest_c_str.to_str() { Ok(s) => s, Err(_) => return fail_input() };
-    
-    match fs::copy(src_str, dest_str) {
+
+    match copy_file_with_mode(Path::new(src_str), Path::new(dest_str), flags) {
         Ok(_) => 0,
         Err(e) => fail_io(&e)
     }
+}
+
+fn call_cp_filter(
+    filter_cb: CpFilterCallback,
+    filter_ctx: *mut c_void,
+    src_path: &Path,
+    dest_path: &Path,
+) -> bool {
+    let Some(cb) = filter_cb else {
+        return true;
+    };
+    let Ok(c_src) = CString::new(src_path.to_string_lossy().as_bytes()) else {
+        return false;
+    };
+    let Ok(c_dest) = CString::new(dest_path.to_string_lossy().as_bytes()) else {
+        return false;
+    };
+    unsafe { cb(filter_ctx, c_src.as_ptr(), c_dest.as_ptr()) }
 }
 
 #[no_mangle]
@@ -645,10 +832,56 @@ pub unsafe extern "C" fn rn_fs_cp(
     error_on_exist: bool,
     preserve_timestamps: bool,
 ) -> c_int {
+    rn_fs_cp_ex(
+        src,
+        dest,
+        recursive,
+        force,
+        dereference,
+        error_on_exist,
+        preserve_timestamps,
+        0,
+        std::ptr::null(),
+        0,
+        None,
+        std::ptr::null_mut(),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rn_fs_cp_ex(
+    src: *const c_char,
+    dest: *const c_char,
+    recursive: bool,
+    force: bool,
+    dereference: bool,
+    error_on_exist: bool,
+    preserve_timestamps: bool,
+    mode: c_int,
+    exclude_patterns: *const *const c_char,
+    exclude_count: usize,
+    filter_cb: CpFilterCallback,
+    filter_ctx: *mut c_void,
+) -> c_int {
     let src_c_str = unsafe { CStr::from_ptr(src) };
     let dest_c_str = unsafe { CStr::from_ptr(dest) };
     let src_str = match src_c_str.to_str() { Ok(s) => s, Err(_) => return fail_input() };
     let dest_str = match dest_c_str.to_str() { Ok(s) => s, Err(_) => return fail_input() };
+
+    let mut patterns: Vec<String> = Vec::new();
+    if !exclude_patterns.is_null() && exclude_count > 0 {
+        patterns.reserve(exclude_count);
+        for i in 0..exclude_count {
+            let ptr = unsafe { *exclude_patterns.add(i) };
+            if !ptr.is_null() {
+                if let Ok(s) = unsafe { CStr::from_ptr(ptr) }.to_str() {
+                    if !s.is_empty() {
+                        patterns.push(s.replace('\\', "/"));
+                    }
+                }
+            }
+        }
+    }
 
     let src_path = Path::new(src_str);
     let dest_path = Path::new(dest_str);
@@ -657,6 +890,8 @@ pub unsafe extern "C" fn rn_fs_cp(
         record_errno(libc::ENOENT);
         return -2; // ENOENT
     }
+
+    let excl = (mode & COPYFILE_EXCL) != 0;
 
     if dest_path.exists() && !force {
         if error_on_exist {
@@ -668,10 +903,19 @@ pub unsafe extern "C" fn rn_fs_cp(
     }
 
     if src_path.is_file() {
-        if let Some(parent) = dest_path.parent() {
-            let _ = fs::create_dir_all(parent);
+        if !call_cp_filter(filter_cb, filter_ctx, src_path, dest_path) {
+            return 0;
         }
-        if let Err(e) = fs::copy(src_path, dest_path) {
+        if let Some(parent) = dest_path.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                return fail_io(&e);
+            }
+        }
+        if let Err(e) = copy_file_with_mode(src_path, dest_path, mode) {
+            if e.raw_os_error() == Some(libc::EEXIST) {
+                record_errno(libc::EEXIST);
+                return -3;
+            }
             return fail_io(&e);
         }
         if preserve_timestamps {
@@ -690,10 +934,9 @@ pub unsafe extern "C" fn rn_fs_cp(
             return -4; // EISDIR
         }
 
-        // Use WalkDir for recursive copy
-        let walker = WalkDir::new(src_path).follow_links(dereference);
-        for entry in walker {
-            let entry = match entry {
+        let mut walker = WalkDir::new(src_path).follow_links(dereference).into_iter();
+        while let Some(entry_res) = walker.next() {
+            let entry = match entry_res {
                 Ok(e) => e,
                 Err(_) => continue,
             };
@@ -703,14 +946,31 @@ pub unsafe extern "C" fn rn_fs_cp(
                 Err(_) => continue,
             };
             let target_path = dest_path.join(rel_path);
+            let is_dir = entry.file_type().is_dir();
 
-            if entry.path().is_dir() {
-                if let Err(_) = fs::create_dir_all(&target_path) {
-                    // return -1;
+            if !rel_path.as_os_str().is_empty() && matches_exclude_patterns(rel_path, &patterns) {
+                if is_dir {
+                    walker.skip_current_dir();
+                }
+                continue;
+            }
+
+            if !call_cp_filter(filter_cb, filter_ctx, entry.path(), &target_path) {
+                if is_dir {
+                    walker.skip_current_dir();
+                }
+                continue;
+            }
+
+            if is_dir {
+                if let Err(e) = fs::create_dir_all(&target_path) {
+                    return fail_io(&e);
                 }
             } else {
                 if let Some(parent) = target_path.parent() {
-                    let _ = fs::create_dir_all(parent);
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        return fail_io(&e);
+                    }
                 }
 
                 if target_path.exists() && !force {
@@ -721,8 +981,17 @@ pub unsafe extern "C" fn rn_fs_cp(
                     continue;
                 }
 
-                if let Err(_) = fs::copy(entry.path(), &target_path) {
-                    // return -1;
+                if excl && target_path.exists() {
+                    record_errno(libc::EEXIST);
+                    return -3;
+                }
+
+                if let Err(e) = copy_file_with_mode(entry.path(), &target_path, mode) {
+                    if e.raw_os_error() == Some(libc::EEXIST) {
+                        record_errno(libc::EEXIST);
+                        return -3;
+                    }
+                    return fail_io(&e);
                 }
 
                 if preserve_timestamps {

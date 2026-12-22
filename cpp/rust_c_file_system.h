@@ -53,6 +53,8 @@ typedef struct RNStats {
   double birthtime_ms;
 } RNStats;
 
+typedef bool (*CpFilterCallback)(void *ctx, const char *src, const char *dest);
+
 typedef struct RNIovec {
   uint8_t *base;
   size_t len;
@@ -117,7 +119,7 @@ int rn_fs_unlink(const char *path);
 
 int rn_fs_rename(const char *old_path, const char *new_path);
 
-int rn_fs_copy_file(const char *src, const char *dest, int _flags);
+int rn_fs_copy_file(const char *src, const char *dest, int flags);
 
 int rn_fs_cp(const char *src,
              const char *dest,
@@ -126,6 +128,19 @@ int rn_fs_cp(const char *src,
              bool dereference,
              bool error_on_exist,
              bool preserve_timestamps);
+
+int rn_fs_cp_ex(const char *src,
+                const char *dest,
+                bool recursive,
+                bool force,
+                bool dereference,
+                bool error_on_exist,
+                bool preserve_timestamps,
+                int mode,
+                const char *const *exclude_patterns,
+                uintptr_t exclude_count,
+                CpFilterCallback filter_cb,
+                void *filter_ctx);
 
 int rn_fs_link(const char *existing, const char *new_path);
 

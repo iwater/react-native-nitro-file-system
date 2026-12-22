@@ -88,7 +88,11 @@ public:
                 double flags) override;
   void cp(const std::string &src, const std::string &dest, bool recursive,
           bool force, bool dereference, bool errorOnExist,
-          bool preserveTimestamps) override;
+          bool preserveTimestamps, double mode,
+          const std::vector<std::string> &excludePatterns,
+          const std::optional<
+              std::function<bool(const std::string &, const std::string &)>>
+              &filter) override;
 
   std::shared_ptr<HybridHybridDirIteratorSpec>
   opendir(const std::string &path) override;
