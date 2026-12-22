@@ -1530,6 +1530,19 @@ static std::string percentEncodePath(const std::string &path) {
 std::string HybridFileSystem::getBundleUri() {
 #ifdef __ANDROID__
   return "asset://";
+#elif defined(__APPLE__)
+  std::string resourcePath = ::nitro::fs::getDirectoryPathIOS("resources");
+  if (resourcePath.empty()) {
+    resourcePath = this->getMainBundlePath();
+  }
+  if (resourcePath.empty()) {
+    return "";
+  }
+  std::string normalized = (resourcePath[0] == '/') ? resourcePath : ("/" + resourcePath);
+  if (normalized.back() != '/') {
+    normalized.push_back('/');
+  }
+  return "file://" + percentEncodePath(normalized);
 #else
   std::string bundlePath = this->getMainBundlePath();
   if (bundlePath.empty()) {
@@ -1569,12 +1582,15 @@ std::string HybridFileSystem::normalizePath(const std::string &path) {
   } else if (path.find("asset://") == 0) {
 #ifdef __APPLE__
     std::string relPath = percentDecode(path.substr(8));
-    std::string bundlePath = this->getMainBundlePath();
+    std::string resourcePath = ::nitro::fs::getDirectoryPathIOS("resources");
+    if (resourcePath.empty()) {
+      resourcePath = this->getMainBundlePath();
+    }
     if (relPath.empty() || relPath == "/")
-      return bundlePath;
+      return resourcePath;
     if (relPath[0] == '/')
-      return bundlePath + relPath;
-    return bundlePath + "/" + relPath;
+      return resourcePath + relPath;
+    return resourcePath + "/" + relPath;
 #else
     return "asset://" + percentDecode(path.substr(8));
 #endif

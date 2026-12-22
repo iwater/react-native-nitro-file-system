@@ -630,6 +630,11 @@ std::string getDirectoryPathIOS(const std::string& type) {
             path = NSTemporaryDirectory();
         } else if (type == "mainBundle") {
             path = [[NSBundle mainBundle] bundlePath];
+        } else if (type == "resources") {
+            path = [[NSBundle mainBundle] resourcePath];
+            if (!path) {
+                path = [[NSBundle mainBundle] bundlePath];
+            }
         }
         
         if (!path) return "";
